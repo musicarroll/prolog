@@ -360,6 +360,7 @@ fourth_measures(PreviousC, C, [Next|Rest], Root, Scale, Position, Held,
                         species_candidate(C, Root, Scale, Position, Place), Weak) ),
     species_transition(C, C, Held, Weak, PreviousLeap, Leap),
     fourth_resolution(C, Held, Weak, Position),
+    fourth_no_delayed_perfect(PreviousC, C, Held, Weak),
     ( Rest = [] -> fourth_cadential_suspension(C, Held, Weak, Position) ; true ),
     fourth_measures(C, Next, Rest, Root, Scale, Position, Weak,
                     Held, Leap, Measures, Attacks).
@@ -391,6 +392,18 @@ fourth_resolution(C, Held, Weak, Position) :-
       note_value(Held, H), note_value(Weak, W), Step is H-W,
       memberchk(Step, [1,2])
     ).
+
+% A dissonant suspension must not hide successive octaves or fifths.
+fourth_no_delayed_perfect(PreviousC, C, Held, Resolution) :-
+    interval(PreviousC, Held, Preparation),
+    interval(C, Held, Suspension),
+    interval(C, Resolution, Resolved),
+    PreparationClass is Preparation mod 12,
+    SuspensionClass is Suspension mod 12,
+    ResolutionClass is Resolved mod 12,
+    \+ (memberchk(PreparationClass, [0,7]),
+        PreparationClass =:= ResolutionClass,
+        \+ memberchk(SuspensionClass, [0,3,4,7,8,9])).
 
 % Upper: 4-3, 7-6, 9-8 (and octave compounds). Lower: 2-3,
 % 4-5, 9-10. The counterpoint voice resolves downward in each case.
@@ -436,41 +449,299 @@ fifth_species(Scale, Cantus, Counterpoint) :-
 fifth_species(Scale, Cantus, Position, Measures) :-
     sampled_species(fifth, Scale, Cantus, Position, Measures).
 
+% Range limits use internal written pitches; guitar XML sounds an octave lower.
+fifth_species_in_range(Scale, Cantus, Position, Low, High, Measures) :-
+    is_note(Low), is_note(High), note_value(Low, Min), note_value(High, Max), Min =< Max,
+    maplist(fifth_pitch_in_range(Min,Max), Cantus),
+    fifth_species(Scale,Cantus,Position,Measures),
+    forall((member(Bar,Measures),member(note(Note,_,_),Bar)),
+           fifth_pitch_in_range(Min,Max,Note)).
+fifth_pitch_in_range(Min, Max, Note) :-
+    note_value(Note,Value), Value >= Min, Value =< Max.
+
+% Standard 24-fret guitar: sounding E2–E6, represented internally E3–E7.
+fifth_species_guitar(Scale, Cantus, Position, Measures) :-
+    fifth_species_in_range(Scale,Cantus,Position,[e,0,3],[e,0,7],Measures).
+
 fifth_species_base(Scale, Cantus, Position, Measures) :-
-    fourth_species_base(Scale, Cantus, Position, Skeleton),
+    fifth_skeleton(Scale, Cantus, Position, Skeleton),
     Cantus = [Root|_],
     fifth_decorate(Cantus, Skeleton, Root, Scale, Position, Measures, 0, Count),
     Count > 0,
+    grabner_ties_valid(Measures),
     fifth_attacks(Measures, Attacks),
+    findall(Bar,(member(Bar,Measures),memberchk(note(_,eighth,_),Bar)),EighthBars),
+    length(EighthBars,EighthCount), EighthCount =< 1,
     mostly_steps(Attacks), range_within(Attacks), unique_extremes(Attacks),
     no_consecutive_repeats(Attacks), no_sevenths(Attacks),
     no_interval_exceeds_octave(Attacks), check_tritones(Attacks),
     check_sixths(Attacks), check_leaps(Attacks).
 
-fifth_decorate([_|Cs], [[rest,First]|Ms], Root, Scale, Position,
-               [[rest(half),note(First,half,start)]|Events], Count0, Count) :-
-    fifth_interior(Cs, Ms, Root, Scale, Position, Events, Count0, Count).
+% Fifth species also permits an internal untied half-note measure, followed
+% by a fresh preparation; the penultimate suspension remains mandatory.
+fifth_skeleton(Scale, Cantus, Position, Measures) :-
+    memberchk(Scale, [major,minor]), memberchk(Position, [above,below]),
+    is_list(Cantus), length(Cantus, Length), Length >= 3,
+    maplist(is_note, Cantus), Cantus = [Root|_], last(Cantus, Final),
+    note_value(Root, RootValue), note_value(Final, RootValue),
+    cantus_scale_notes(Cantus, Root, Scale),
+    append(_, [Penultimate, Final], Cantus),
+    note_value(Penultimate, PV), CadenceDegree is (PV-RootValue) mod 12,
+    memberchk(CadenceDegree, [2,11]),
+    interval(Penultimate, Final, Step), memberchk(Step, [1,2]),
+    Cantus = [First,Next|Rest],
+    species_candidate(First, Root, Scale, Position, start, Opening),
+    ( FirstMeasure = [rest,Opening], Preparation = Opening, InitialAttacks = [Opening], InitialLeap = none
+    ; species_candidate(First,Root,Scale,Position,middle,Preparation),
+      species_transition(First,First,Opening,Preparation,none,InitialLeap),
+      FirstMeasure = [Opening,Preparation], InitialAttacks = [Opening,Preparation] ),
+    fifth_skeleton_measures(First,Next,Rest,Root,Scale,Position,Preparation,
+                            none,InitialLeap,Tail,Attacks),
+    Measures = [FirstMeasure|Tail], append(InitialAttacks,Attacks,AllAttacks),
+    mostly_steps(AllAttacks), range_within(AllAttacks), unique_extremes(AllAttacks).
 
-fifth_interior([_], [[Final]], _, _, _, [[note(Final,whole,none)]], Count, Count).
-fifth_interior([C,Next|Cs], [[tie(Held),Weak]|Ms], Root, Scale, Position,
+fifth_skeleton_measures(PreviousC, C, [Next|Rest], Root, Scale, Position, Held,
+                        PreviousStrong, PreviousLeap, [[tie(Held),Weak]|Measures], [Weak|Attacks]) :-
+    ( PreviousStrong = none -> true ; second_downbeat_rule(PreviousC,C,PreviousStrong,Held) ),
+    ( Rest = [] -> Place = penultimate ; Place = middle ),
+    length([C,Next|Rest], Remaining),
+    ( Rest = [] -> species_candidate(C,Root,Scale,Position,Place,Weak)
+    ; contour_candidate(Remaining,Held,species_candidate(C,Root,Scale,Position,Place),Weak) ),
+    species_transition(C,C,Held,Weak,PreviousLeap,Leap),
+    fourth_resolution(C,Held,Weak,Position),
+    fourth_no_delayed_perfect(PreviousC,C,Held,Weak),
+    ( Rest = [] -> fourth_cadential_suspension(C,Held,Weak,Position) ; true ),
+    fifth_skeleton_measures(C,Next,Rest,Root,Scale,Position,Weak,Held,Leap,Measures,Attacks).
+fifth_skeleton_measures(PreviousC, C, [Next,Following|Rest], Root, Scale, Position, PreviousWeak,
+                        PreviousStrong, PreviousLeap, [[Strong,Weak]|Measures], [Strong,Weak|Attacks]) :-
+    species_candidate(C,Root,Scale,Position,middle,Strong),
+    species_transition(PreviousC,C,PreviousWeak,Strong,PreviousLeap,StrongLeap),
+    ( PreviousStrong = none -> true ; second_downbeat_rule(PreviousC,C,PreviousStrong,Strong) ),
+    species_candidate(C,Root,Scale,Position,middle,Weak),
+    species_transition(C,C,Strong,Weak,StrongLeap,WeakLeap),
+    fifth_skeleton_measures(C,Next,[Following|Rest],Root,Scale,Position,Weak,Strong,WeakLeap,Measures,Attacks).
+% Grabner example 50, third measure: a quarter rest followed by G-C-B,
+% then G-A-B-C against the next cantus note. The pitches transpose with the key.
+fifth_skeleton_measures(PreviousC, C, [Next,Following|Rest], Root, Scale, Position, PreviousWeak,
+                        PreviousStrong, PreviousLeap,
+                        [[cross_cambiata(First,Third,Fourth)],
+                         [cross_cambiata_resolution(First,Second,Fourth,Third)]|Measures],
+                        [First,Third,Fourth,First,Second,Fourth,Third|Attacks]) :-
+    note_value(C,CV), note_value(Next,NV), NV-CV =:= 4,
+    species_candidate(C,Root,Scale,Position,middle,First),
+    note_value(First,FirstValue), FirstValue-CV =:= 7,
+    species_transition(PreviousC,C,PreviousWeak,First,PreviousLeap,FirstLeap),
+    ( PreviousStrong = none -> true ; second_downbeat_rule(PreviousC,C,PreviousStrong,First) ),
+    third_note_offset(C,Root,Scale,Position,middle,First,5,Third),
+    species_candidate(C,Root,Scale,Position,middle,Third),
+    species_transition(C,C,First,Third,FirstLeap,ThirdLeap),
+    member(DownStep,[-1,-2]),
+    third_note_offset(C,Root,Scale,Position,middle,Third,DownStep,Fourth),
+    species_transition(C,C,Third,Fourth,ThirdLeap,FourthLeap),
+    species_transition(C,Next,Fourth,First,FourthLeap,NextLeap),
+    second_downbeat_rule(C,Next,First,First),
+    member(UpStep,[1,2]),
+    third_note_offset(Next,Root,Scale,Position,middle,First,UpStep,Second),
+    fifth_cross_cambiata_figure(C,Next,First,Third,Fourth,Second),
+    species_transition(Next,Next,First,Second,NextLeap,Leap1),
+    species_transition(Next,Next,Second,Fourth,Leap1,Leap2),
+    species_transition(Next,Next,Fourth,Third,Leap2,Leap3),
+    fifth_skeleton_measures(Next,Following,Rest,Root,Scale,Position,Third,First,Leap3,Measures,Attacks).
+
+% Optional untied penultimate measure uses the existing second-species cadence.
+fifth_skeleton_measures(PreviousC, C, [Final], Root, Scale, Position, PreviousWeak,
+                        PreviousStrong, PreviousLeap, [[Strong,Weak],[Last]], [Strong,Weak,Last]) :-
+    species_candidate(C,Root,Scale,Position,middle,Strong),
+    species_transition(PreviousC,C,PreviousWeak,Strong,PreviousLeap,StrongLeap),
+    ( PreviousStrong = none -> true ; second_downbeat_rule(PreviousC,C,PreviousStrong,Strong) ),
+    species_candidate(C,Root,Scale,Position,penultimate,Weak),
+    species_transition(C,C,Strong,Weak,StrongLeap,WeakLeap),
+    species_candidate(Final,Root,Scale,Position,end,Last),
+    species_transition(C,Final,Weak,Last,WeakLeap,_),
+    second_cadence(C,Final,Weak,Last,Root), second_downbeat_rule(C,Final,Strong,Last).
+fifth_skeleton_measures(PreviousC, Final, [], Root, Scale, Position, PreviousWeak,
+                        PreviousStrong, PreviousLeap, [[Last]], [Last]) :-
+    species_candidate(Final,Root,Scale,Position,end,Last),
+    species_transition(PreviousC,Final,PreviousWeak,Last,PreviousLeap,_),
+    second_cadence(PreviousC,Final,PreviousWeak,Last,Root),
+    second_downbeat_rule(PreviousC,Final,PreviousStrong,Last).
+
+% The first dissonance is the fourth quarter; it leaps down a third over the
+% barline. The next figure rises in steps back to the earlier upper note.
+fifth_cross_cambiata_figure(Cantus, NextCantus, First, Third, Fourth, Second) :-
+    third_consonant(Cantus,First), third_consonant(Cantus,Third),
+    \+ third_consonant(Cantus,Fourth),
+    third_consonant(NextCantus,First), third_consonant(NextCantus,Fourth),
+    third_consonant(NextCantus,Third),
+    note_value(Cantus,CantusValue), note_value(NextCantus,NextCantusValue),
+    note_value(First,A), note_value(Third,B), note_value(Fourth,C), note_value(Second,D),
+    A-CantusValue =:= 7, B-CantusValue =:= 12, NextCantusValue-CantusValue =:= 4,
+    Up is B-A, DownStep is C-B, ThirdDown is A-C,
+    Up1 is D-A, Up2 is C-D, Up3 is B-C,
+    memberchk(Up,[5]), memberchk(DownStep,[-1,-2]), memberchk(ThirdDown,[-3,-4]),
+    memberchk(Up1,[1,2]), memberchk(Up2,[1,2]), memberchk(Up3,[1,2]).
+
+fifth_decorate([C|Cs], [[rest,First]|Ms], Root, Scale, Position,
+               [[rest(half),note(First,half,Tie)]|Events], Count0, Count) :-
+    fifth_next_skeleton_tie(Ms,Tie),
+    fifth_interior(C, First, Cs, Ms, Root, Scale, Position, Events, Count0, Count).
+fifth_decorate([C|Cs], [[Opening,First]|Ms], Root, Scale, Position,
+               [[note(Opening,half,none),note(First,half,Tie)]|Events], Count0, Count) :-
+    is_note(Opening), fifth_next_skeleton_tie(Ms,Tie),
+    fifth_interior(C,First,Cs,Ms,Root,Scale,Position,Events,Count0,Count).
+
+fifth_interior(_, _, [_], [[Final]], _, _, _, [[note(Final,whole,none)]], Count, Count).
+fifth_interior(_, _, [_,Next,Following|Cs],
+               [[cross_cambiata(First,Third,Fourth)],
+                [cross_cambiata_resolution(First,Second,Fourth,Third)]|Ms],
+               Root, Scale, Position,
+               [[rest(quarter),note(First,quarter,none),note(Third,quarter,none),note(Fourth,quarter,none)],
+                [note(First,quarter,none),note(Second,quarter,none),note(Fourth,quarter,none),note(Third,quarter,none)]|Events],
+               Count0, Count) :-
+    Count1 is Count0+1,
+    fifth_interior(Next,Third,[Following|Cs],Ms,Root,Scale,Position,Events,Count1,Count).
+fifth_interior(PreviousC, _, [C,Next|Cs], [[tie(Held),Weak]|Ms], Root, Scale, Position,
                [Measure|Events], Count0, Count) :-
-    ( Ms = [[_]] -> WeakTie = none ; WeakTie = start ),
+    fifth_next_skeleton_tie(Ms,WeakTie),
     length([C,Next|Cs], Remaining),
     ( contour_candidate(Remaining, Held,
                         third_note_candidate(C, Root, Scale, Position, middle, Held), Ornament),
       species_candidate(C, Root, Scale, Position, middle, Ornament),
       fourth_resolution(C, Held, Ornament, Position),
+      fourth_no_delayed_perfect(PreviousC, C, Held, Ornament),
       species_transition(C, C, Held, Ornament, none, Leap),
       species_transition(C, C, Ornament, Weak, Leap, _),
       Measure = [note(Held,quarter,stop), note(Ornament,quarter,none), note(Weak,half,WeakTie)],
       Count1 is Count0+1
     ; Measure = [note(Held,half,stop), note(Weak,half,WeakTie)], Count1 = Count0
     ),
-    fifth_interior([Next|Cs], Ms, Root, Scale, Position, Events, Count1, Count).
+    fifth_interior(C, Weak, [Next|Cs], Ms, Root, Scale, Position, Events, Count1, Count).
+fifth_interior(_, PreviousWeak, [C,Next|Cs], [[Strong,Weak]|Ms], Root, Scale, Position,
+               [Measure|Events], Count0, Count) :-
+    is_note(Strong), fifth_next_skeleton_tie(Ms,WeakTie),
+    ( third_note_candidate(C,Root,Scale,Position,middle,Strong,Passing),
+      fifth_passing_figure(C,Strong,Passing,Weak),
+      note_value(PreviousWeak,PreviousValue), note_value(Strong,StrongValue),
+      Delta is StrongValue-PreviousValue,
+      ( abs(Delta) > 4 -> PreviousLeap = leap(Delta) ; PreviousLeap = none ),
+      species_transition(C,C,Strong,Passing,PreviousLeap,Leap),
+      species_transition(C,C,Passing,Weak,Leap,_),
+      Measure = [note(Strong,quarter,none),note(Passing,quarter,none),note(Weak,half,WeakTie)],
+      Count1 is Count0+1
+    ; WeakTie = none,
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,Passing),
+      fifth_passing_figure(C,Strong,Passing,Weak),
+      third_accent_rule(C,Strong,Passing,Weak),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Passing,Weak]),
+      Measure = [note(Strong,half,none),note(Passing,quarter,none),note(Weak,quarter,none)],
+      Count1 is Count0+1
+    ; third_note_candidate(C,Root,Scale,Position,middle,Strong,Neighbor),
+      fifth_neighbor_figure(C,Strong,Neighbor),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Neighbor,Strong,Weak]),
+      Measure = [note(Strong,quarter,none),note(Neighbor,eighth,none),
+                 note(Strong,eighth,none),note(Weak,half,WeakTie)],
+      Count1 is Count0+1
+    ; third_note_candidate(C,Root,Scale,Position,middle,Strong,Passing1),
+      third_note_candidate(C,Root,Scale,Position,middle,Passing1,Passing2),
+      fifth_eighth_passing_figure(C,Strong,Passing1,Passing2,Weak),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Passing1,Passing2,Weak]),
+      Measure = [note(Strong,quarter,none),note(Passing1,eighth,none),
+                 note(Passing2,eighth,none),note(Weak,half,WeakTie)],
+      Count1 is Count0+1
+    ; WeakTie = none,
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,Neighbor),
+      fifth_quarter_neighbor(C,Strong,Neighbor),
+      no_repeated_quarter_motif(Strong,Neighbor,Strong,Weak),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Neighbor,Strong,Weak]),
+      Measure = [note(Strong,quarter,none),note(Neighbor,quarter,none),
+                 note(Strong,quarter,none),note(Weak,quarter,none)],
+      Count1 is Count0+1
+    ; WeakTie = none, Ms = [[NextStrong,_]|_], is_note(NextStrong),
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,Cambiata),
+      third_note_candidate(C,Root,Scale,Position,middle,Cambiata,Third),
+      fifth_cambiata_figure(C,Next,Strong,Cambiata,Third,Weak,NextStrong),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Cambiata,Third,Weak]),
+      Measure = [note(Strong,quarter,none),note(Cambiata,quarter,none),
+                 note(Third,quarter,none),note(Weak,quarter,none)],
+      Count1 is Count0+1
+    ; Measure = [note(Strong,half,none),note(Weak,half,WeakTie)], Count1 = Count0 ),
+    fifth_interior(C,Weak,[Next|Cs],Ms,Root,Scale,Position,Events,Count1,Count).
+
+% On the second quarter, pass by step in the same direction between
+% consonant structural notes; the passing pitch itself may be dissonant.
+fifth_passing_figure(Cantus, Strong, Passing, Weak) :-
+    third_consonant(Cantus,Strong), third_consonant(Cantus,Weak),
+    note_value(Strong,A), note_value(Passing,B), note_value(Weak,C),
+    In is B-A, Out is C-B,
+    memberchk(In,[1,2,-1,-2]), memberchk(Out,[1,2,-1,-2]), In*Out > 0.
+
+% An eighth-note neighbor leaves and returns to a consonant note by step.
+fifth_neighbor_figure(Cantus, Strong, Neighbor) :-
+    third_consonant(Cantus,Strong), interval(Strong,Neighbor,Step), memberchk(Step,[1,2]).
+
+% For now quarter-note neighbors must be consonant; dissonant ones are a
+% separate exceptional practice in Grabner's later section.
+fifth_quarter_neighbor(Cantus, Strong, Neighbor) :-
+    fifth_neighbor_figure(Cantus,Strong,Neighbor), third_consonant(Cantus,Neighbor).
+
+% Grabner example 50: descending step, descending third, two rising steps.
+% The dissonant second note is left by a third; the other notes are consonant.
+% The final note is the following measure's untied downbeat.
+fifth_cambiata_figure(Cantus, NextCantus, First, Second, Third, Fourth, Final) :-
+    third_consonant(Cantus,First), \+ third_consonant(Cantus,Second),
+    third_consonant(Cantus,Third), third_consonant(Cantus,Fourth),
+    third_consonant(NextCantus,Final),
+    maplist(note_value,[First,Second,Third,Fourth,Final],[A,B,C,D,E]),
+    S1 is B-A, S2 is C-B, S3 is D-C, S4 is E-D,
+    memberchk(S1,[-1,-2]), memberchk(S2,[-3,-4]),
+    memberchk(S3,[1,2]), memberchk(S4,[1,2]), B =:= E.
+
+% Two eighths continue stepwise in one direction. At most one may be
+% dissonant, so every dissonance lies between consonant notes.
+fifth_eighth_passing_figure(Cantus, Strong, First, Second, Weak) :-
+    third_consonant(Cantus,Strong), third_consonant(Cantus,Weak),
+    note_value(Strong,A), note_value(First,B), note_value(Second,C), note_value(Weak,D),
+    S1 is B-A, S2 is C-B, S3 is D-C,
+    memberchk(S1,[1,2,-1,-2]), memberchk(S2,[1,2,-1,-2]),
+    memberchk(S3,[1,2,-1,-2]), S1*S2 > 0, S2*S3 > 0,
+    ( third_consonant(Cantus,First) ; third_consonant(Cantus,Second) ), !.
+
+fifth_break_transitions(C, Previous, [First|Notes]) :-
+    note_value(Previous,P), note_value(First,F), Delta is F-P,
+    ( abs(Delta) > 4 -> Initial = leap(Delta) ; Initial = none ),
+    fifth_same_cantus_transitions(Notes,C,First,Initial).
+fifth_same_cantus_transitions([],_,_,_).
+fifth_same_cantus_transitions([Next|Rest],C,Previous,PreviousLeap) :-
+    species_transition(C,C,Previous,Next,PreviousLeap,Leap),
+    fifth_same_cantus_transitions(Rest,C,Next,Leap).
+
+fifth_next_skeleton_tie([[tie(_),_]|_], start) :- !.
+fifth_next_skeleton_tie(_, none).
 
 fifth_attacks(Measures, Attacks) :-
     findall(Note, (member(Measure, Measures), member(note(Note,_,Tie), Measure),
                    Tie \== stop), Attacks).
+
+% Soft qualifiers are separate from validity rules. Count each changed cantus
+% note that duplicates a sounding counterpoint pitch in the previous bar.
+voice_preference_penalty(recent_cantus_overlap, Cantus, Species, Counterpoint, Penalty) :-
+    once((counterpoint_measures(Species, Counterpoint, Measures),
+          same_length(Cantus, Measures),
+          maplist(note_value,Cantus,CantusValues), maplist(measure_values,Measures,Values),
+          recent_cantus_overlaps(CantusValues,Values,Penalty))).
+
+recent_cantus_overlaps([_], [_], 0).
+recent_cantus_overlaps([Previous,Current|Rest], [PreviousBar,CurrentBar|Bars], Count) :-
+    ( Previous =\= Current, memberchk(Current,PreviousBar) -> Here = 1 ; Here = 0 ),
+    recent_cantus_overlaps([Current|Rest],[CurrentBar|Bars],Remaining), Count is Here+Remaining.
+
+% Each registered qualifier contributes to a score; none changes validity.
+voice_preference_rule(recent_cantus_overlap).
+voice_preference_total(Cantus, Species, Counterpoint, Total) :-
+    findall(Penalty,
+        (voice_preference_rule(Rule),
+         voice_preference_penalty(Rule,Cantus,Species,Counterpoint,Penalty)), Penalties),
+    sum_list(Penalties,Total).
 
 % Return all preferred solutions before any fallback solutions. A fallback is
 % considered only after the finite preferred search is exhausted.
@@ -637,11 +908,22 @@ contour_search(Species, Scale, Cantus, Position, Counterpoint) :-
 contour_trials(Attempts, Species, Scale, Cantus, Position, Result) :-
     Attempts > 0, contour_set_mode(random),
     contour_base(Species, random, Scale, Cantus, Position, Base),
-    ( call_with_inference_limit(
-          once((prefer_voice_extremes(Base, Cantus, Species, P),
-                contour_target_extreme(Species, P))),
-          200000, Status), Status \== inference_limit_exceeded -> Result = P
+    ( contour_trial_result(Species,Base,Cantus,P) -> Result = P
     ; Next is Attempts-1, contour_trials(Next, Species, Scale, Cantus, Position, Result) ).
+
+% Try a zero-penalty fifth-species result within a small budget, then retain
+% the original bounded search as fallback. Ordered enumeration is unchanged.
+contour_trial_result(fifth, Base, Cantus, P) :-
+    call_with_inference_limit(
+        once((prefer_voice_extremes(Base,Cantus,fifth,P),
+              contour_target_extreme(fifth,P),
+              voice_preference_total(Cantus,fifth,P,0))),
+        20000, Status), Status \== inference_limit_exceeded, !.
+contour_trial_result(Species, Base, Cantus, P) :-
+    call_with_inference_limit(
+        once((prefer_voice_extremes(Base,Cantus,Species,P),
+              contour_target_extreme(Species,P))),
+        200000, Status), Status \== inference_limit_exceeded.
 
 contour_base(first, _, Scale, C, P, first_species_base(Scale,C,P)).
 contour_base(second, _, Scale, C, P, second_species_base(Scale,C,P)).

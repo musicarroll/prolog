@@ -1,12 +1,12 @@
 % Variations of an isometric melody. A measure is a list of
 % note([Name,Accidental,Octave], Duration, Tie) events, with Duration whole,
-% half or quarter and Tie none, start or stop.
+% half, quarter or eighth and Tie none, start or stop.
 %
 % diminution(+Scale, +Root, +Phrase, +Mode, -Measures)
-% Mode is halves, quarters, syncopated, or mixed. Each original pitch sounds
+% Mode is halves, quarters, neighbors, syncopated, or mixed. Each original pitch sounds
 % on its corresponding downbeat; the final pitch occupies a whole measure.
 diminution(Scale, Root, Phrase, Mode, Measures) :-
-    memberchk(Mode, [halves,quarters,syncopated,mixed]),
+    memberchk(Mode, [halves,quarters,neighbors,syncopated,mixed]),
     scale_degrees(Scale, _),
     is_note(Root), is_list(Phrase), Phrase = [_,_|_],
     maplist(is_note, Phrase), maplist(diminution_in_scale(Root,Scale), Phrase),
@@ -15,8 +15,9 @@ diminution(Scale, Root, Phrase, Mode, Measures) :-
         diminution_syncopated(Phrase, Root, Scale, Min, Max, Measures)
     ; ( Mode = mixed,
         diminution_mixed_sync(Phrase, Root, Scale, Min, Max, Measures)
-      ; diminution_measures(Phrase, Root, Scale, Mode, Min, Max, none, [], patterns(none,[]), Measures, Kinds),
-        ( Mode = mixed -> memberchk(halves,Kinds), memberchk(quarters,Kinds),
+      ; diminution_measures(Phrase, Root, Scale, Mode, Min, Max, none, [], patterns(none,[],[]), Measures, Kinds),
+        ( Mode = neighbors -> memberchk(neighbors,Kinds)
+        ; Mode = mixed -> memberchk(halves,Kinds), memberchk(quarters,Kinds),
           include(=(half_eighths),Kinds,EighthBars), length(EighthBars,Count), Count =< 1
         ; true ) ),
       diminution_attacks(Measures, Attacks), mostly_steps(Attacks),
@@ -25,35 +26,60 @@ diminution(Scale, Root, Phrase, Mode, Measures) :-
       diminution_different_quarter_patterns(Measures),
       diminution_unique_quarter_measures(Measures)
     ),
+    diminution_extreme_measures(Values, Measures, Min, Max),
     diminution_attacks(Measures, SoundingAttacks),
     last_preceded_by_second(SoundingAttacks).
 
 diminution_in_scale(Root, Scale, Note) :- in_scale(Note, Root, Scale).
 
-% Pitches stay inside the source melody's range, protecting its high/low profile.
-diminution_measures([Last], _, _, _, _, _, none, History, _,
+% Only a source-extreme measure may move beyond the source pitch range.
+diminution_measure_bounds(Anchor, Min, Max, Low, High) :-
+    note_value(Anchor, Value),
+    ( Value =:= Min -> Low = 9 ; Low = Min ),
+    ( Value =:= Max -> High = 96 ; High = Max ).
+
+% If the preceding bar already sounded an extreme, this bar must exceed it.
+diminution_extreme_measures(Values, Measures, Min, Max) :-
+    diminution_extreme_measures(Values, Measures, Min, Max, []).
+diminution_extreme_measures([], [], _, _, _).
+diminution_extreme_measures([Value|Values], [Measure|Measures], Min, Max, Previous) :-
+    findall(Pitch, (member(note(Note,_,_), Measure), note_value(Note, Pitch)), Pitches),
+    diminution_extreme_check(Value, Pitches, Previous, Min, Max),
+    diminution_extreme_measures(Values, Measures, Min, Max, Pitches).
+diminution_extreme_check(Value, Pitches, Previous, Min, Max) :-
+    ( Value =:= Max, memberchk(Max, Previous) -> once((member(High, Pitches), High > Max)) ; true ),
+    ( Value =:= Min, memberchk(Min, Previous) -> once((member(Low, Pitches), Low < Min)) ; true ).
+
+diminution_measures([Last], _, _, _, Min, Max, none, History, patterns(_,_,Previous),
                     [[note(Last,whole,none)]], []) :-
+    note_value(Last, Value), diminution_extreme_check(Value, [Value], Previous, Min, Max),
     append(History,[Last],Notes), check_repeated_two_note_patterns(Notes).
 diminution_measures([Anchor,Next|Rest], Root, Scale, Mode, Min, Max, Pending,
-                    History, patterns(PreviousPattern,Seen), [Measure|Measures], [Kind|Kinds]) :-
+                    History, patterns(PreviousPattern,Seen,Previous), [Measure|Measures], [Kind|Kinds]) :-
     diminution_kind(Mode, Kind),
     diminution_durations(Kind, Durations), length(Durations, Total), Count is Total-1,
-    diminution_inner(Count, Anchor, Root, Scale, Kind, Min, Max, Pending, 1, Inner),
+    diminution_measure_bounds(Anchor, Min, Max, Low, High),
+    diminution_figure(Kind, Count, Anchor, Root, Scale, Low, High, Pending, Inner),
+    ( Mode = neighbors, Kind = quarters ->
+        \+ diminution_figure(neighbors, Count, Anchor, Root, Scale, Low, High, Pending, Inner)
+    ; true ),
     last(Inner, Last), note_value(Last, LV), note_value(Next, NV),
     Delta is NV-LV,
     ( Rest = [] -> memberchk(Delta, [-2,-1,1,2]) ; true ),
     ( abs(Delta) > 2 -> Cross = leap(Delta) ; Cross = none ),
     Notes = [Anchor|Inner],
+    maplist(note_value, Notes, PitchValues), note_value(Anchor, AnchorValue),
+    diminution_extreme_check(AnchorValue, PitchValues, Previous, Min, Max),
     ( Kind = quarters -> diminution_no_triad(Notes) ; true ),
     append(History,Notes,Window), check_repeated_two_note_patterns(Window),
     diminution_recent_notes(Window,Recent),
     maplist(diminution_event, Durations, Notes, Measure),
     diminution_measure_pattern(Measure, Pattern),
     ( Pattern = none -> NextSeen = Seen
-    ; Pattern \== PreviousPattern, maplist(note_value, Notes, PitchValues),
+    ; Pattern \== PreviousPattern,
       \+ memberchk(PitchValues, Seen), NextSeen = [PitchValues|Seen] ),
     diminution_measures([Next|Rest], Root, Scale, Mode, Min, Max, Cross,
-                        Recent, patterns(Pattern,NextSeen), Measures, Kinds).
+                        Recent, patterns(Pattern,NextSeen,PitchValues), Measures, Kinds).
 
 % Keep the last three attacks to detect a two-note repeat over a bar line.
 diminution_recent_notes(Notes, Recent) :-
@@ -84,15 +110,30 @@ diminution_unique_quarter_measures(Measures) :-
 
 diminution_kind(halves, halves).
 diminution_kind(quarters, quarters).
+diminution_kind(neighbors, neighbors).
+diminution_kind(neighbors, quarters).
 diminution_kind(mixed, halves).
 diminution_kind(mixed, quarters).
 diminution_kind(mixed, half_quarters).
 diminution_kind(mixed, half_eighths).
 diminution_durations(halves, [half,half]).
 diminution_durations(quarters, [quarter,quarter,quarter,quarter]).
+diminution_durations(neighbors, [quarter,quarter,quarter,quarter]).
 diminution_durations(half_quarters, [half,quarter,quarter]).
 diminution_durations(half_eighths, [half,quarter,eighth,eighth]).
 diminution_event(Duration, Note, note(Note,Duration,none)).
+
+% Leave the anchor by step, return to it, then depart by step.
+diminution_figure(neighbors, 3, Anchor, Root, Scale, Min, Max, Pending,
+                  [Neighbor,Anchor,Departure]) :- !,
+    diminution_next_note(Anchor, Root, Scale, Min, Max, Neighbor),
+    note_value(Anchor, A), note_value(Neighbor, B), Step is B-A,
+    abs(Step) =< 2,
+    ( Pending = leap(Leap) -> Leap*Step < 0 ; true ),
+    diminution_next_note(Anchor, Root, Scale, Min, Max, Departure),
+    note_value(Departure, D), abs(D-A) =< 2.
+diminution_figure(Kind, Count, Anchor, Root, Scale, Min, Max, Pending, Inner) :-
+    diminution_inner(Count, Anchor, Root, Scale, Kind, Min, Max, Pending, 1, Inner).
 
 % Avoid two successive thirds in the same direction, which outline a triad.
 diminution_no_triad([A,B,C|Rest]) :- !,
@@ -123,34 +164,54 @@ diminution_next_note(Previous, Root, Scale, Min, Max, Note) :-
 % Syncopations alternate freely with ordinary half-note motion. A syncopated
 % anchor is anticipated in the preceding measure and tied to its downbeat.
 diminution_syncopated(Phrase, Root, Scale, Min, Max, Measures) :-
-    diminution_sync_bars(Phrase, Root, Scale, Min, Max, none, Measures),
+    diminution_sync_bars(Phrase, Root, Scale, Min, Max, none, [], Measures),
     member(M, Measures), member(note(_,half,start), M),
     ( Phrase = [_,_,_|_] ->
         member([_,note(_,half,none)], Measures)
     ; true ).
 
-diminution_sync_bars([Last], _, _, _, _, Tie, [[note(Last,whole,Tie)]]).
-diminution_sync_bars([A,B|Rest], Root, Scale, Min, Max, Tie,
+diminution_sync_bars([Last], _, _, Min, Max, Tie, Previous, [[note(Last,whole,Tie)]]) :-
+    note_value(Last, Value), diminution_extreme_check(Value, [Value], Previous, Min, Max).
+diminution_sync_bars([A,B|Rest], Root, Scale, Min, Max, Tie, Previous,
                      [[note(A,half,Tie),note(Weak,half,WeakTie)]|Measures]) :-
+    diminution_measure_bounds(A, Min, Max, Low, High),
     ( Weak = B, WeakTie = start, NextTie = stop
-    ; diminution_next_note(A, Root, Scale, Min, Max, Weak),
+    ; diminution_next_note(A, Root, Scale, Low, High, Weak),
       WeakTie = none, NextTie = none ),
-    diminution_sync_bars([B|Rest], Root, Scale, Min, Max, NextTie, Measures).
+    note_value(A, Value), note_value(Weak, WeakValue),
+    diminution_extreme_check(Value, [Value,WeakValue], Previous, Min, Max),
+    diminution_sync_bars([B|Rest], Root, Scale, Min, Max, NextTie, [Value,WeakValue], Measures).
 
 % In mixed mode, a syncopated line may also replace an untied weak half
 % with two quarters, preserving the original anchor and any incoming tie.
 diminution_mixed_sync(Phrase, Root, Scale, Min, Max, Measures) :-
-    diminution_syncopated(Phrase, Root, Scale, Min, Max, HalfBars),
-    diminution_mix_sync_bars(HalfBars, Root, Scale, Min, Max, Measures, Changed),
-    memberchk(yes, Changed).
-diminution_mix_sync_bars([], _, _, _, _, [], []).
-diminution_mix_sync_bars([Bar|Bars], Root, Scale, Min, Max, [New|Rest], [Change|Changes]) :-
-    ( Bar = [note(A,half,Tie),note(B,half,none)],
-      diminution_next_note(B,Root,Scale,Min,Max,C),
-      New = [note(A,half,Tie),note(B,quarter,none),note(C,quarter,none)], Change = yes
-    ; New = Bar, Change = no ),
-    diminution_mix_sync_bars(Bars,Root,Scale,Min,Max,Rest,Changes).
+    diminution_mixed_sync_bars(Phrase, Root, Scale, Min, Max, none, [], [], [], Measures),
+    member(M, Measures), member(note(_,half,start), M),
+    member(QuarterBar, Measures), member(note(_,quarter,none), QuarterBar),
+    ( Phrase = [_,_,_|_] -> member([_,note(_,half,none)], Measures) ; true ).
 
+diminution_mixed_sync_bars([Last], _, _, Min, Max, Tie, Previous, History, PrevBar,
+                          [[note(Last,whole,Tie)]]) :-
+    note_value(Last, Value), diminution_extreme_check(Value,[Value],Previous,Min,Max),
+    diminution_mixed_prefix([note(Last,whole,Tie)], History, PrevBar, _).
+diminution_mixed_sync_bars([A,B|Rest], Root, Scale, Min, Max, Tie, Previous, History, PrevBar,
+                          [Bar|Bars]) :-
+    diminution_measure_bounds(A,Min,Max,Low,High),
+    ( Weak = B, WeakTie = start, NextTie = stop
+    ; diminution_next_note(A,Root,Scale,Low,High,Weak), WeakTie = none, NextTie = none ),
+    ( Bar = [note(A,half,Tie),note(Weak,half,WeakTie)]
+    ; WeakTie = none, diminution_next_note(Weak,Root,Scale,Low,High,C),
+      Bar = [note(A,half,Tie),note(Weak,quarter,none),note(C,quarter,none)] ),
+    findall(V,(member(note(N,_,_),Bar),note_value(N,V)),Pitches),
+    note_value(A,Value), diminution_extreme_check(Value,Pitches,Previous,Min,Max),
+    diminution_mixed_prefix(Bar,History,PrevBar,NextHistory),
+    diminution_mixed_sync_bars([B|Rest],Root,Scale,Min,Max,NextTie,Pitches,NextHistory,Bar,Bars).
+
+diminution_mixed_prefix(Bar, History, PrevBar, NextHistory) :-
+    diminution_attacks([Bar], Attacks), append(History,Attacks,Window),
+    check_repeated_two_note_patterns(Window), diminution_no_triad(Window),
+    ( PrevBar = [] -> true ; diminution_bar_recovery([PrevBar,Bar]) ),
+    diminution_recent_notes(Window,NextHistory).
 % An attack which leaps over a bar line is resolved by a contrary step.
 diminution_bar_recovery([]).
 diminution_bar_recovery([_]).

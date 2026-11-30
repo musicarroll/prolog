@@ -6,9 +6,12 @@ Musicomp is an experimental SWI-Prolog program for generating constrained melodi
 
 - `musicomp.pl` defines notes, scales, phrase constraints and generators, and MIDI output. It loads `musicxml.pl`.
 - `counterpoint.pl` generates first- through fifth-species counterpoint against a cantus firmus; it is loaded by `musicomp.pl`.
+- `diminution.pl` generates rhythmic variations and their MIDI output; it is loaded by `musicomp.pl`.
 - `musicxml.pl` exports phrases and two-voice scores to MusicXML and constructs timestamped filenames.
+- `musicomp_help.pl` supplies a short predicate index and interactive help.
 - The `.mscz`, `.pdf`, `.mid`, and `.xml` files are existing scores or exports. Their provenance and intended status still need review; the parent repository ignores some of these file types. `.mscbackup/` is ignored.
 - [Code review and roadmap](DEVELOPMENT.md) records the review, limitations, and proposed next steps. [GitHub setup](GITHUB.md) explains the parent repository's SSH configuration.
+- [Session handoff](SESSION_NOTES.md) summarizes recent work, review status, and priorities for resuming.
 
 ## Getting started
 
@@ -31,15 +34,54 @@ M = 60.
 
 A note is `[Name, Accidental, Octave]`, where `Name` is `c` through `b`, accidental is -1, 0, or 1, and octave is a number. The isometric generators accept `major`, `minor` (natural minor), or `dorian`; counterpoint species currently accept `major` or `minor`. The `gen_phrases` convenience predicates use major and write files in the current directory. For example, `gen_phrases(xml, 10)` writes `combined_output.xml`, overwriting an existing file. Phrase searches can be slow. See the roadmap for remaining limitations.
 
-Run the local tests with:
+Run the local test suites with:
 
 ```sh
-swipl -q -s tests/musicomp_tests.pl -g run_tests,halt -t 'halt(1)'
+./test_all.sh
 ```
+
+The script runs each suite in a separate Prolog process and stops on failure.
+The parent repository has its own separate test scripts.
+
+The history-aware predicates `isometric_phrase/4` and
+`isometric_phrase_constrained/6` share a per-thread list of previously
+generated phrases. Their history persists across queries and backtracking;
+call `reset_generated_phrases` to start a fresh history. Other Prolog threads
+should call this reset before using the history-aware predicates. The
+history-free variants `isometric_phrase/3` and
+`isometric_phrase_constrained/5` do not consult or update this list.
 
 Pitch checks use the standard 88-key range A0–C8, including accidentals. Generated intermediate notes use canonical natural or sharp spellings; comparisons and duplicate detection use sounding pitch. The leading-tone approach rule applies in major; natural minor and Dorian have a subtonic and do not apply that rule. In major, an ascending dominant–leading-tone–tonic figure is an allowed exception in any key.
 
 MusicXML export writes one phrase per repeated measure, with whole notes, a treble clef and no time signature. Durations use one division per quarter note. It does not currently infer key signatures or musical spelling from the input scale.
+
+## Predicate index and help
+
+After loading `musicomp.pl`, list the main entry points or ask for a particular
+indexed predicate:
+
+```prolog
+?- musicomp_help.
+?- musicomp_help(diminution/5).
+?- musicomp_help(first_species/4).
+```
+
+`Name/Arity` gives a predicate's name and number of arguments. In the displayed
+signatures, `+` marks an input, `-` an output, and `?` an input or output.
+The short index groups the principal entry points as follows:
+
+| Area | Main predicates |
+| --- | --- |
+| Melodies | `isometric_phrase/3`, `isometric_phrase_constrained/5`, `choosenisosols/5` |
+| Diminution | `diminution/5` |
+| Counterpoint | `first_species/4` through `fifth_species/4`, `species_with_contour/8` |
+| Output | `write_midi/3`, `write_musicxml/2`, `write_counterpoint_xml/4`, `write_solutions_musicxml/6`, and the diminution writers |
+| History | `reset_generated_phrases/0` and the history-aware generator variants |
+
+The index covers common entry points; this README documents additional variants
+and the musical rules. SWI-Prolog's `help/1` remains available for its own
+manual. Structured index entries are also available through
+`musicomp_predicate(Indicator, Category, Signature, Description)`.
 
 ## Randomly choose isometric lines for MusicXML
 
@@ -139,6 +181,10 @@ Generate a syncopated line with tied suspensions:
 
 The line uses continuous syncopation until the penultimate measure; other internal breaks and opening alternatives are not implemented. Weak-beat notes are consonant; held downbeats may be consonant or prepared dissonances. Supported upper suspensions are 4–3, 7–6, and 9–8; lower suspensions are 2–3, 4–5, and 9–10, including octave compounds. Dissonant suspensions resolve downward by step. The penultimate measure may use a 7–6 suspension above or 2–3 below, or break the tie and use two consonant half notes followed by a second-species cadence. The cadence normally approaches the tonic in contrary steps from scale degrees 2 and 7; the shared cadence checker also admits cantus 2–1 against an upper 4–5 ending. The existing motion, range, and unique-extrema rules also apply. This strict profile can have no solution for a given cantus; interval qualities are still assessed by sounding pitch rather than written spelling.
 
+A dissonant suspension cannot separate two perfect fifths or two octaves:
+the fourth-species skeleton and fifth-species ornament check reject these
+delayed parallel perfect intervals.
+
 ## Fifth-species counterpoint
 
 Generate a mixed-rhythm florid line and export it:
@@ -147,14 +193,74 @@ Generate a mixed-rhythm florid line and export it:
 ?- once((isometric_phrase(major, [c,0,4], Cantus),
          fifth_species(major, Cantus, above, Counterpoint))),
    write_fifth_species_midi(Cantus, Counterpoint, 'fifth.mid'),
-   write_fifth_species_xml(Cantus, Counterpoint, above, 'fifth.xml', piano).
+   write_fifth_species_xml(Cantus, Counterpoint, above, 'fifth.xml', piano),
+   maplist(writeln, Counterpoint).
 ```
 
 `fifth_species/3` defaults to `above`; `/4` also accepts `below`. Pass the same position to the XML writer and choose `piano` or `single`. An optional sixth XML-writer argument sets the title. The writers take the cantus first, and overwrite existing files.
 
 The output is a list of measures containing explicit events: `rest(half)` and `note(Pitch, Duration, Tie)`, where duration is `quarter`, `half`, or `whole` and tie is `start`, `stop`, or `none`. Each measure lasts one cantus whole note. Tie continuations are sustained rather than reattacked; both voices end with a whole note.
 
-This first florid profile is intentionally narrower than the full fifth-species tradition. It starts from a valid fourth-species line and divides one or more tied half notes into a tied quarter followed by a consonant quarter note, producing a mix of quarter and half notes with suspensions. The line begins with a half rest and retains continuous ties, a suspended fourth-species cadence, existing range, unique-extrema and motion rules. It does **not** yet generate eighth notes, dotted rhythms, free combinations of all earlier species, opening alternatives, or other florid figures. In particular, it does not add passing or neighboring dissonances in the inserted quarter notes. The cantus must meet the fourth-species cadence requirements, and some valid cantus lines have no solution in this profile. See [development notes](DEVELOPMENT.md) for planned extensions and references.
+This florid profile starts from a fourth-species-style line, with optional
+breaks into newly attacked half notes. In a break, stepwise passing notes may
+appear on the second quarter or on the third beat, between consonant notes.
+The third-beat figure uses the existing third-species accent rule. An optional
+eighth-note neighbor leaves a consonant note by step and returns to it; it may
+be dissonant. Alternatively, two eighth notes may pass by step in the same
+direction between consonant notes; at most one of the two may be dissonant.
+The implementation uses at most one eighth-note pair per line,
+a conservative program choice reflecting Grabner's advice to use eighths
+sparingly. Another figure shortens a tied half note to a quarter and adds a
+consonant quarter attack. At least one quarter- or eighth-note figure is
+required.
+
+An untied measure may also use four quarters with a consonant stepwise
+neighbor returning to the first pitch, followed by another consonant note.
+The final quarter of this figure is untied. Dissonant quarter-note neighbors
+are not enabled in this profile.
+
+The generator also supports a narrow *nota cambiata* based on Grabner's
+example 50: four quarters descend by step, descend by a third, and rise by
+step; the next measure begins with a further rising step to the second pitch.
+The second note is dissonant; the first, third, fourth and following downbeat
+are consonant. The figure occurs in an untied measure and resolves to a newly
+attacked next downbeat.
+
+A second supported example spans two measures: a quarter rest, then G–C–B
+in quarters above a whole-note C, followed by G–A–B–C in quarters above E.
+The G starts a fifth above the cantus, the B at the barline is dissonant and
+leaps down to G, and the subsequent notes rise by step. This exact interval
+pattern can be transposed; it does not implement every cross-bar cambiata.
+
+The line may start with a half rest or two consonant half notes, and may use
+either a suspended cadence or an untied second-species cadence. Existing
+range, unique-extrema and motion checks apply. Dotted rhythms, additional
+passing and neighbor placements, and more elaborate suspension figures are
+not yet implemented. Some valid cantus lines have no solution in this profile.
+See [development notes](DEVELOPMENT.md) for planned extensions.
+
+For standard 24-fret guitar range, use `fifth_species_guitar/4`; it checks
+both voices against sounding E2–E6 (internal pitches E3–E7). This checks pitch
+range only, not fingering. Custom inclusive internal-pitch limits are available
+with `fifth_species_in_range/6`. For example:
+
+```prolog
+?- Cantus = [[g,0,4],[b,0,4],[c,0,5],
+             [b,0,4],[a,0,4],[g,0,4]],
+   once(fifth_species_guitar(major, Cantus, below, Counterpoint)),
+   write_fifth_species_xml(Cantus, Counterpoint, below, 'guitar_florid.xml', guitar),
+   maplist(writeln, Counterpoint).
+```
+
+For `fifth_species_in_range(Scale, Cantus, Position, Low, High, Counterpoint)`,
+`Low` and `High` use the internal note representation; guitar MusicXML sounds
+an octave lower. A range excludes a cantus outside it and can make a search
+slow or leave it without a solution.
+
+The generator also checks Grabner's tie-duration rule: a tied continuation
+must be no longer than the preceding written note. Its current half-to-half
+and half-to-quarter ties already satisfy this rule; it will matter as further
+rhythms are added.
 
 ## Several solutions in one MusicXML score
 
@@ -201,6 +307,14 @@ Leave the target unbound to see the randomly selected measure; specify an intege
 
 To avoid very slow random search paths, randomized trials have a fixed search budget. If they do not find a solution, the generator uses the complete ordered search. For all species, further solutions on backtracking first come from additional independent randomized attempts, with duplicates removed; after those attempts, the complete fallback search supplies remaining solutions while drawing among opening intervals. Direct `species_with_contour` calls use the complete fallback after their first randomized result. The returned curve and target identify the preference attempted, not a guarantee that a fallback or later backtracking solution reaches that extreme in the chosen measure. A 50–50 choice of contour is not a guarantee that half the returned melodies will have each shape: constraints, unsuccessful attempts, and duplicate filtering affect the result. In particular, if a minimum occurs in the first measure, subsequent notes cannot descend below it while it remains the overall minimum, so the downward bias must give way to other choices or the fallback. Tied notes count in every measure where they sound. The high- and low-point preference between the voices remains in force.
 
+For fifth species, each randomized contour trial first makes a bounded attempt
+to find a line where a changed cantus pitch was not sounded by the counterpoint
+in the preceding measure. Tied notes count as sounding and enharmonic pitches
+compare by sound. If that attempt does not find one, the ordinary search is
+used; the complete ordered fallback retains less-preferred lines. This is a
+voice-independence preference, not a prohibition or a guarantee that results
+are globally ordered by preference.
+
 ## Guitar notation
 
 All two-voice and multi-solution MusicXML writers accept `guitar` as the layout. It places both voices on one treble staff with an 8 below the clef. For guitar layout, an input such as G4 is displayed at the written G4 position and sounds as G3 in MuseScore. The XML encodes the sounding pitch one octave below the input and uses the octave-below clef without a second transposition. This is an octave lower than a MIDI file written directly from the same input. The option does not check a guitar's physical range, fingering, or whether both voices can be played simultaneously. Inputs in octave 0 cannot be represented one octave lower in MusicXML and are rejected for this layout.
@@ -229,12 +343,24 @@ These are probabilities for the **draw**, not guarantees about a batch's final p
 `diminution(Scale, Root, Phrase, Mode, Measures)` generates a monophonic
 variation of a line of whole-note pitches. `Scale` is `major`, `minor` (natural minor), or `dorian`,
 `Root` and each pitch have the usual `[letter, accidental, octave]` form, and
-`Mode` is `halves`, `quarters`, `syncopated`, or `mixed`. Each original pitch
+`Mode` is `halves`, `quarters`, `neighbors`, `syncopated`, or `mixed`. Each original pitch
 sounds at the beginning of its corresponding measure, and the final pitch
 fills a whole measure. The final sounding pitch is approached from the
 previous attack by a semitone or whole tone; a tied continuation is not a
-new attack. Added pitches stay within the original pitch range.
+new attack. Added pitches stay within the original pitch range except in a
+measure whose anchor is a highest or lowest pitch of the source line. Such a
+measure may rise above the source high or fall below the source low,
+respectively. If the preceding measure already sounds that source extreme,
+the corresponding measure must go beyond it. Tied notes count as sounding;
+all occurrences of a tied source high or low are treated as extreme measures.
+Scale and piano-range limits still apply.
 Backtracking yields alternative variations.
+
+The `neighbors` mode generates quarter-note measures and requires at least one
+neighbor figure: the anchor moves by a scale step to an upper or lower
+neighbor, returns to the anchor, and departs by step. Other measures can use
+the ordinary quarter-note figures. Existing range, repetition, cross-bar leap
+recovery, and final-cadence rules still apply, so some lines have no solution.
 
 For example, in `swipl -q -l musicomp.pl`:
 
@@ -243,7 +369,8 @@ For example, in `swipl -q -l musicomp.pl`:
            [c,0,4],[e,0,4],[d,0,4],[c,0,4]],
    once(diminution(major, [c,0,4], Line, quarters, Variation)),
    write_diminution_xml(Variation, 'diminution.xml', guitar),
-   write_diminution_midi(Variation, 'diminution.mid').
+   write_diminution_midi(Variation, 'diminution.mid'),
+   maplist(writeln, Variation).
 ```
 
 Use `single` in place of `guitar` for an ordinary treble clef. As with the
@@ -266,7 +393,7 @@ ordinary half notes. Mixed variations combine half and quarter measures,
 including half–quarter–quarter and half–quarter–eighth–eighth measures;
 eighth notes occur only in pairs following a quarter, in at most one measure. Mixed mode also permits tied half notes alongside quarters. The generator
 does not implement every possible changing-note or syncopation figure shown
-in the source. Preserving anchors and pitch range helps retain the original profile,
+in the source. Preserving anchors and the placement of extremes helps retain the original profile,
 but does not guarantee every aspect of a melody's perceived contour.
 
 Run the focused tests with:
@@ -274,6 +401,11 @@ Run the focused tests with:
 ```sh
 swipl -q -s tests/diminution_tests.pl -g run_tests,halt -t 'halt(1)'
 ```
+
+To time the first one and first 20 variations in each mode for the C-major
+and D-Dorian sample lines, run `swipl -q -s tests/benchmark_diminution.pl`.
+The output reports elapsed time, inference counts, and how many variations
+were found, with a 10-second limit per request. Timings depend on the machine.
 
 To put several diminution variations in a single MusicXML score:
 

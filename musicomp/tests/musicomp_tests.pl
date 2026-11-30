@@ -2,6 +2,33 @@
 :- ensure_loaded('../musicomp.pl').
 :- use_module(library(sgml)).
 
+test(help_index_points_to_loaded_predicates) :-
+    findall(Indicator, musicomp_predicate(Indicator,_,_,_), Indicators),
+    Indicators \= [], sort(Indicators, Unique), same_length(Indicators, Unique),
+    forall(member(Indicator, Indicators), current_predicate(Indicator)).
+
+test(help_describes_diminution) :-
+    with_output_to(string(Text), musicomp_help(diminution/5)),
+    once(sub_string(Text, _, _, _, 'neighbors')),
+    once(sub_string(Text, _, _, _, 'Measures')).
+
+test(help_unknown_predicate_fails) :-
+    with_output_to(string(Text), \+ musicomp_help(not_a_musicomp_predicate/1)),
+    once(sub_string(Text, _, _, _, 'No Musicomp help')).
+
+test(phrase_history_reset_and_backtracking, [nondet]) :-
+    nb_getval(generated_phrases, Original),
+    setup_call_cleanup(
+        reset_generated_phrases,
+        ( remember_generated_phrase([a], [[a]]),
+          \+ remember_generated_phrase([a], _),
+          (remember_generated_phrase([b], _), fail ; true),
+          nb_getval(generated_phrases, [[b],[a]]),
+          reset_generated_phrases,
+          nb_getval(generated_phrases, []),
+          remember_generated_phrase([a], [[a]]) ),
+        nb_setval(generated_phrases, Original)).
+
 test(piano_low_boundary, [fail]) :- is_note([a,-1,0]).
 test(piano_low_enharmonic) :- is_note([b,-1,0]).
 test(piano_high_boundary, [fail]) :- is_note([c,1,8]).
@@ -368,6 +395,12 @@ test(fourth_unprepared_tie_rejected, [fail]) :-
     fourth_score_attacks(C, [[rest,[c,0,5]],[tie([d,0,5]),[b,0,4]],[[c,0,5]]], _).
 test(fourth_four_three_suspension, [nondet]) :-
     fourth_resolution([c,0,4],[f,0,4],[e,0,4],above).
+test(fourth_delayed_parallel_octaves_rejected, [fail]) :-
+    fourth_no_delayed_perfect([c,0,4],[b,0,3],[c,0,5],[b,0,4]).
+test(fourth_delayed_parallel_fifths_rejected, [fail]) :-
+    fourth_no_delayed_perfect([c,0,4],[b,0,3],[f,0,3],[e,0,3]).
+test(fourth_nine_eight_after_sixth_allowed) :-
+    fourth_no_delayed_perfect([e,0,4],[b,0,3],[c,0,5],[b,0,4]).
 test(fourth_seven_six_suspension, [nondet]) :-
     fourth_resolution([d,0,4],[c,0,5],[b,0,4],above).
 test(fourth_two_three_suspension, [nondet]) :-
@@ -435,6 +468,10 @@ test(different_leap_size_allowed) :-
 
 test(fifth_species_above_mixed_rhythm, [nondet]) :-
     example_cantus(C), once(fifth_species(major,C,above,P)),
+    grabner_ties_valid(P),
+    forall((nth0(I,C,Previous), J is I+1, nth0(J,C,Current),
+            nth0(J,P,[note(Held,_,stop),note(Resolution,_,_)|_])),
+           fourth_no_delayed_perfect(Previous,Current,Held,Resolution)),
     fifth_score_attacks(C,P,Attacks), unique_extremes(Attacks),
     member(Measure,P), member(note(_,quarter,none),Measure),
     member(Other,P), member(note(_,half,start),Other), !.
@@ -442,6 +479,278 @@ test(fifth_species_below, [nondet]) :-
     C = [[c,0,4],[e,0,4],[f,0,4],[e,0,4],[d,0,4],[c,0,4]],
     once(fifth_species(major,C,below,P)), fifth_score_attacks(C,P,Attacks),
     unique_extremes(Attacks), member(Measure,P), member(note(_,quarter,none),Measure), !.
+
+test(fifth_internal_break_and_resume_exports, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species(major,C,above,P),
+              append(_, [Before,[note(Strong,half,none),note(Weak,half,start)],
+                         [note(Weak,_,stop)|_]|_], P),
+              last(Before,note(_,_,none)))),
+        setrand(State)),
+    is_note(Strong), grabner_ties_valid(P), fifth_score_attacks(C,P,_),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(tie,[type=start],_),Doc),
+         sub_term(element(tie,[type=stop],_),Doc)),
+        delete_file(File)).
+
+test(fifth_break_cannot_leave_dangling_tie, [fail]) :-
+    C = [[c,0,4],[d,0,4],[c,0,4]],
+    P = [[rest(half),note([c,0,5],half,start)],
+         [note([a,0,4],half,none),note([b,0,4],half,none)],
+         [note([c,0,5],whole,none)]],
+    fifth_score_attacks(C,P,_).
+
+test(fifth_ascending_dissonant_passing_tone) :-
+    fifth_passing_figure([c,0,4],[e,0,4],[f,0,4],[g,0,4]).
+test(fifth_descending_dissonant_passing_tone) :-
+    fifth_passing_figure([c,0,4],[g,0,4],[f,0,4],[e,0,4]).
+test(fifth_passing_cannot_turn_back, [fail]) :-
+    fifth_passing_figure([c,0,4],[e,0,4],[f,0,4],[e,0,4]).
+test(fifth_passing_cannot_leave_by_leap, [fail]) :-
+    fifth_passing_figure([c,0,4],[e,0,4],[f,0,4],[a,0,4]).
+test(fifth_passing_requires_consonant_endpoints, [fail]) :-
+    fifth_passing_figure([c,0,4],[d,0,4],[e,0,4],[f,0,4]).
+
+test(voice_preference_counts_previous_measure_pitch) :-
+    C = [[c,0,4],[e,0,4],[d,0,4]],
+    P = [[note([e,0,4],half,none)],
+         [note([f,0,4],half,none)], [note([c,0,5],whole,none)]],
+    voice_preference_total(C,fifth,P,1).
+test(voice_preference_counts_tied_sounding_note) :-
+    C = [[c,0,4],[d,0,4]],
+    P = [[note([d,0,4],half,stop)], [note([c,0,5],whole,none)]],
+    voice_preference_total(C,fifth,P,1).
+test(voice_preference_matches_enharmonic_pitch) :-
+    C = [[c,0,4],[d,-1,4]],
+    P = [[note([c,1,4],half,none)], [note([c,0,5],whole,none)]],
+    voice_preference_total(C,fifth,P,1).
+test(voice_preference_ignores_unchanged_cantus) :-
+    C = [[c,0,4],[c,0,4]],
+    P = [[note([c,0,4],half,none)], [note([c,0,5],whole,none)]],
+    voice_preference_total(C,fifth,P,0).
+
+voice_preference_fixture(P) :-
+    ( P = [[note([e,0,4],half,none)],[note([b,0,4],half,none)],[note([a,0,4],whole,none)]]
+    ; P = [[note([f,0,4],half,none)],[note([b,0,4],half,none)],[note([a,0,4],whole,none)]] ).
+voice_preference_only_fallback([[note([e,0,4],half,none)],
+                                [note([b,0,4],half,none)],[note([a,0,4],whole,none)]]).
+
+test(voice_preference_tries_lower_penalty_first, [nondet]) :-
+    C = [[c,0,4],[e,0,4],[d,0,4]],
+    % Resolve autoloads before exercising the deliberately bounded trial.
+    findall(P0,prefer_voice_extremes(voice_preference_fixture,C,fifth,P0),Warm),
+    maplist(voice_preference_total(C,fifth),Warm,_),
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,3,2,random)),
+        (contour_trial_result(fifth,voice_preference_fixture,C,P),
+         voice_preference_total(C,fifth,P,0)),
+        nb_delete(musicomp_contour)).
+test(voice_preference_retains_fallback, [nondet]) :-
+    C = [[c,0,4],[e,0,4],[d,0,4]],
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,3,2,random)),
+        (contour_trial_result(fifth,voice_preference_only_fallback,C,P),
+         voice_preference_total(C,fifth,P,1)),
+        nb_delete(musicomp_contour)).
+
+test(fifth_eighth_passing_ascending) :-
+    fifth_eighth_passing_figure([c,0,4],[e,0,4],[f,0,4],[g,0,4],[a,0,4]).
+test(fifth_eighth_passing_descending) :-
+    fifth_eighth_passing_figure([c,0,4],[a,0,4],[g,0,4],[f,0,4],[e,0,4]).
+test(fifth_eighth_passing_cannot_turn_back, [fail]) :-
+    fifth_eighth_passing_figure([c,0,4],[e,0,4],[f,0,4],[e,0,4],[g,0,4]).
+test(fifth_eighth_passing_cannot_leap, [fail]) :-
+    fifth_eighth_passing_figure([c,0,4],[e,0,4],[f,0,4],[a,0,4],[b,0,4]).
+test(fifth_eighth_passing_cannot_have_two_dissonances, [fail]) :-
+    fifth_eighth_passing_figure([c,0,4],[e,0,4],[f,0,4],[f,1,4],[g,0,4]).
+
+test(fifth_quarter_neighbor_allows_consonant_step) :-
+    fifth_quarter_neighbor([c,0,4],[a,0,4],[g,0,4]).
+test(fifth_quarter_neighbor_rejects_dissonance, [fail]) :-
+    fifth_quarter_neighbor([c,0,4],[g,0,4],[f,0,4]).
+test(fifth_quarter_neighbor_rejects_leap, [fail]) :-
+    fifth_quarter_neighbor([c,0,4],[e,0,4],[g,0,4]).
+
+% Grabner example 50: lower A-G-E-F over C, then G over B.
+test(fifth_grabner_cambiata) :-
+    fifth_cambiata_figure([c,0,5],[b,0,4],
+                          [a,0,4],[g,0,4],[e,0,4],[f,0,4],[g,0,4]).
+test(fifth_cambiata_requires_dissonant_second_note, [fail]) :-
+    fifth_cambiata_figure([c,0,5],[b,0,4],
+                          [a,0,4],[g,1,4],[e,0,4],[f,0,4],[g,0,4]).
+test(fifth_cambiata_requires_descending_third, [fail]) :-
+    fifth_cambiata_figure([c,0,5],[b,0,4],
+                          [a,0,4],[g,0,4],[f,0,4],[e,0,4],[g,0,4]).
+test(fifth_cambiata_requires_stepwise_resolution, [fail]) :-
+    fifth_cambiata_figure([c,0,5],[b,0,4],
+                          [a,0,4],[g,0,4],[e,0,4],[f,0,4],[a,0,4]).
+test(fifth_cambiata_requires_consonant_final_note, [fail]) :-
+    fifth_cambiata_figure([c,0,5],[g,1,4],
+                          [a,0,4],[g,0,4],[e,0,4],[f,0,4],[g,0,4]).
+
+% Grabner example 50, third measure: rest G C B | G A B C over C | E.
+test(fifth_cross_bar_cambiata_from_grabner) :-
+    fifth_cross_cambiata_figure([c,0,4],[e,0,4],
+                                [g,0,4],[c,0,5],[b,0,4],[a,0,4]).
+test(fifth_cross_bar_cambiata_transposes) :-
+    fifth_cross_cambiata_figure([g,0,3],[b,0,3],
+                                [d,0,4],[g,0,4],[f,1,4],[e,0,4]).
+test(fifth_cross_bar_cambiata_rejects_wrong_leap, [fail]) :-
+    fifth_cross_cambiata_figure([c,0,4],[e,0,4],
+                                [g,0,4],[c,0,5],[a,0,4],[b,0,4]).
+test(fifth_cross_bar_cambiata_requires_consonant_arrival, [fail]) :-
+    fifth_cross_cambiata_figure([c,0,4],[f,0,4],
+                                [g,0,4],[c,0,5],[b,0,4],[a,0,4]).
+test(fifth_internal_quarter_rest_midi_delay) :-
+    once(fifth_midi_events([rest(quarter),note([g,0,4],quarter,none)], [0],
+                           [131,96,145,67,64,131,96,129,67,64])).
+
+test(fifth_cross_bar_cambiata_generated_and_exported, [nondet]) :-
+    C = [[c,0,4],[d,0,4],[c,0,4],[e,0,4],
+         [c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_guitar(major,C,above,P),
+              append(_,[ [rest(quarter),note([g,0,4],quarter,none),
+                          note([c,0,5],quarter,none),note([b,0,4],quarter,none)],
+                         [note([g,0,4],quarter,none),note([a,0,4],quarter,none),
+                          note([b,0,4],quarter,none),note([c,0,5],quarter,none)] |_],P))),
+        setrand(State)),
+    fifth_score_attacks(C,P,_), grabner_ties_valid(P), fifth_species_midi_bytes(C,P,_),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(note,_,Children),Doc),
+         member(element(rest,_,_),Children), member(element(type,_,[quarter]),Children),
+         member(element(duration,_,['2']),Children)), delete_file(File)).
+
+test(fifth_grabner_cambiata_generated_and_exported, [nondet]) :-
+    C = [[c,0,5],[d,0,5],[c,0,5],[b,0,4],
+         [c,0,5],[e,0,5],[d,0,5],[c,0,5]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_guitar(major,C,below,P),
+              nth0(2,P,[note([a,0,4],quarter,none),note([g,0,4],quarter,none),
+                        note([e,0,4],quarter,none),note([f,0,4],quarter,none)]),
+              nth0(3,P,[note([g,0,4],_,none)|_]))),
+        setrand(State)),
+    fifth_score_attacks(C,P,_), grabner_ties_valid(P),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,below,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(type,_,[quarter]),Doc)), delete_file(File)).
+
+test(fifth_quarter_neighbor_generated_and_exported, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_guitar(major,C,above,P),
+              nth0(I,P,[note(A,quarter,none),note(B,quarter,none),
+                        note(A,quarter,none),note(D,quarter,none)]), A \== B)),
+        setrand(State)),
+    nth0(I,C,CantusNote), fifth_quarter_neighbor(CantusNote,A,B),
+    no_repeated_quarter_motif(A,B,A,D),
+    fifth_score_attacks(C,P,_), grabner_ties_valid(P),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(type,_,[quarter]),Doc)), delete_file(File)).
+
+test(fifth_eighth_passing_generated_and_exported, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_guitar(major,C,above,P),
+              nth0(I,P,[note(A,quarter,none),note(B,eighth,none),
+                        note(D,eighth,none),note(E,half,_)]), A \== D)),
+        setrand(State)),
+    nth0(I,C,CantusNote), fifth_eighth_passing_figure(CantusNote,A,B,D,E),
+    fifth_score_attacks(C,P,_), grabner_ties_valid(P),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(note,_,Children),Doc),
+         member(element(type,_,[eighth]),Children),
+         member(element(duration,_,['1']),Children)), delete_file(File)).
+
+test(fifth_generated_passing_figure_exports, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species(major,C,above,P),
+              nth0(I,P,[note(A,quarter,none),note(B,quarter,none),note(D,half,_) ]),
+              nth0(I,C,CantusNote), \+ third_consonant(CantusNote,B))),
+        setrand(State)),
+    fifth_passing_figure(CantusNote,A,B,D),
+    grabner_ties_valid(P), fifth_score_attacks(C,P,_),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(type,_,[quarter]),Doc)), delete_file(File)).
+
+test(fifth_later_passing_figure_is_available, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species(major,C,above,P),
+              nth0(I,P,[note(A,half,none),note(B,quarter,none),note(D,quarter,none)]),
+              nth0(I,C,CantusNote))),
+        setrand(State)),
+    fifth_passing_figure(CantusNote,A,B,D),
+    third_accent_rule(CantusNote,A,B,D), fifth_score_attacks(C,P,_).
+
+test(fifth_eighth_neighbor_xml_timing, [nondet]) :-
+    C = [[g,0,4],[b,0,4],[c,0,5],[b,0,4],[a,0,4],[g,0,4]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_guitar(major,C,below,P),
+              nth0(I,P,[note(A,quarter,none),note(B,eighth,none),
+                        note(A,eighth,none),note(_,half,_)]))),
+        setrand(State)),
+    nth0(I,C,CantusNote), fifth_neighbor_figure(CantusNote,A,B),
+    findall(Bar,(member(Bar,P),memberchk(note(_,eighth,_),Bar)),Bars), length(Bars,1),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_xml(C,P,below,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(divisions,_,['2']),Doc),
+         sub_term(element(note,_,Children),Doc),
+         member(element(type,_,[eighth]),Children),
+         member(element(duration,_,['1']),Children)), delete_file(File)),
+    fifth_species_midi_bytes(C,P,_).
+
+test(fifth_guitar_range_checks_both_voices, [nondet]) :-
+    C = [[g,0,4],[b,0,4],[c,0,5],[b,0,4],[a,0,4],[g,0,4]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+                       once(fifth_species_guitar(major,C,below,P)),
+                       setrand(State)),
+    forall((member(Bar,P),member(note(Note,_,_),Bar)),
+           fifth_pitch_in_range(40,88,Note)),
+    forall(member(Note,C),fifth_pitch_in_range(40,88,Note)).
+
+test(fifth_guitar_range_rejects_low_cantus, [fail]) :-
+    fifth_species_guitar(major,[[c,0,3],[d,0,3],[c,0,3]],above,_).
+
+test(fifth_attacked_opening_generated, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species(major,C,above,P),
+              P = [[note(_,half,none),note(_,half,_) ]|_])),
+        setrand(State)),
+    fifth_score_attacks(C,P,_), fifth_species_midi_bytes(C,P,_).
+
+test(fifth_untied_cadence_generated, [nondet]) :-
+    example_cantus(C), getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species(major,C,above,P),
+              append(_,[ [note(_,half,none),note(_,half,none)],
+                         [note(_,whole,none)] ],P))),
+        setrand(State)),
+    fifth_score_attacks(C,P,_).
 test(fifth_species_minor_cadence, [nondet]) :-
     C = [[a,0,3],[c,0,4],[d,0,4],[c,0,4],[b,0,3],[a,0,3]],
     once(fifth_species(minor,C,above,P)),
@@ -611,9 +920,12 @@ test(fourth_relaxed_cadence_available, [nondet]) :-
     last(C,[c,0,4]), fourth_score_attacks(C,P,Attacks),
     append(_, [Strong,Weak,Final], Attacks),
     second_cadence([d,0,4],[c,0,4],Weak,Final,[c,0,4]).
-test(fourth_original_example_has_five_solutions) :-
+test(fourth_original_example_solutions_avoid_delayed_parallels) :-
     example_cantus(C), findall(P,fourth_species(major,C,above,P),Ps),
-    length(Ps,5).
+    Ps = [_|_],
+    forall((member(P,Ps), nth0(I,C,Previous), J is I+1, nth0(J,C,Current),
+            nth0(J,P,[tie(Held),Resolution])),
+           fourth_no_delayed_perfect(Previous,Current,Held,Resolution)).
 test(fourth_untied_cadence_midi_timing, [nondet]) :-
     C = [[c,0,4],[d,0,4],[c,0,4]],
     P = [[rest,[c,0,5]],[[g,0,4],[b,0,4]],[[c,0,5]]],

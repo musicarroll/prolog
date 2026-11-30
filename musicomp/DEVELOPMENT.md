@@ -13,13 +13,27 @@ This review covers both Prolog files in this directory. The project is a useful 
 Implemented: notes are checked by sounding pitch against A0–C8, enharmonic equivalents share a canonical natural/sharp spelling, generated candidates are deduplicated, and repeated pitches and patterns compare consistently. Phrase lengths are bounded to 8–12. The leading-tone exception now transposes with the major key; natural minor does not apply this major leading-tone rule. The XML writer escapes text, closes its stream on exceptions, and declares divisions, an unmetered time indication, and treble clef.
 
 1. **Expand the tests.** `tests/musicomp_tests.pl` covers pitch boundaries, enharmonics, rules, a generated phrase, MIDI, and XML parsing. Add wider property and regression coverage for all constraints, history and error handling. The parent repository's test scripts are separate from this directory.
-2. **Improve generation and history.** The code constructs complete candidate phrases before most checks, producing a large search space. Apply constraints incrementally and benchmark representative requests. Global `generated_phrases` persists between queries, is initialized on load, and is changed even on backtracking; document or replace it with explicit state and a reset operation. `findnsols/4` can return fewer results than requested when solutions are exhausted.
+2. **Improve generation and history.** The code constructs complete candidate phrases before most checks, producing a large search space. Apply constraints incrementally and benchmark representative requests. The per-thread `generated_phrases` history persists between queries and changes even on backtracking; `reset_generated_phrases/0` clears it, and other threads must initialize it before use. Consider an explicit-state alternative. `findnsols/4` can return fewer results than requested when solutions are exhausted.
 3. **Develop notation and output.** MusicXML currently uses whole notes, one phrase per repeated measure, a treble clef and no time signature or inferred key signature. Check real scores in notation software, decide on appropriate rhythm, key-aware enharmonic spelling and layout, and add fixtures. MIDI supports only three durations and fixed VLQ values; input pitches are not checked against MIDI's 0–127 range. Convenience output names can overwrite existing files. Timestamp filenames are not guaranteed unique and titles are not sanitized beyond spaces.
 4. **Organize the API and artifacts.** Consider making `musicomp.pl` a module with explicit exports, separating musical rules, generation, and serialization, and documenting predicate modes and error behavior. Decide which existing scores and exports are source material, examples, or generated output before changing their tracking. Select a license before publishing if reuse is intended.
 
+## Future interfaces
+
+A user-friendly web interface on Cognotrend and possible integration with a
+MuseScore-compatible notation editor are future goals. Keep musical generation
+and its data independent of terminal output, file dialogs, and interface
+frameworks. A future integration should define a stable, documented API for
+requests, results, errors, cancellation, and state, then choose how to expose
+it to Cognotrend. The structured `musicomp_predicate/4` index is a starting
+point for discoverability, not a complete or versioned API contract. MusicXML
+and MIDI already provide interchange options; their rhythm, pitch spelling,
+ties, and playback should be checked against the target editor before choosing
+an integration approach. No particular application architecture or editor
+clone is assumed yet.
+
 ## Validation
 
-Run `swipl -q -s tests/musicomp_tests.pl -g run_tests,halt -t 'halt(1)'`. A representative exported score with escaped title and subtitle was additionally checked against the W3C MusicXML 3.1 and 4.0 XSDs using `xmllint`; schema validation confirms structure, not engraving quality or musical intent. The writer labels its output MusicXML 3.1.
+Run `./test_all.sh` to run the local suites in separate Prolog processes. A representative exported score with escaped title and subtitle was additionally checked against the W3C MusicXML 3.1 and 4.0 XSDs using `xmllint`; schema validation confirms structure, not engraving quality or musical intent. The writer labels its output MusicXML 3.1.
 
 ## First-species scope
 
@@ -43,7 +57,35 @@ All species enforce unique highest and lowest sounding pitches in the counterpoi
 
 ## Fifth-species scope
 
-`fifth_species/4` is a deliberately limited florid profile, not a full implementation of every fifth-species figure. It derives a fourth-species skeleton and replaces one or more tied half-note continuations with a tied quarter note and a consonant quarter-note attack. The remaining half-note preparations preserve ties and suspensions. It checks the resulting attacks for melodic movement, range, unique extremes, and interval restrictions. A suspended fourth-species cadence, starting rest, and continuous ties remain mandatory for fifth species. Future work could generate free combinations of species and measure patterns, including weak-beat dissonant passing and neighbor tones, optional breaks in syncopation, eighth-note pairs, dotted rhythms, and further ornamental suspension resolutions. See [Open Music Theory's fifth-species chapter](https://viva.pressbooks.pub/openmusictheorycopy/chapter/fifth-species-counterpoint/) and [Ars Nova's guide](https://www.ars-nova.com/cpmanual/fifthspecies.htm). MIDI encodes tied quarter continuations as a single 1440-tick sounding note; MusicXML writes both sound and notation ties. Validate playback and engraving in the target application.
+`fifth_species/4` remains a limited florid profile. Its skeleton can break
+syncopation, begin with a rest or two half-note attacks, and use a suspended
+or untied second-species cadence. Decorations include a consonant quarter
+after a tied continuation; stepwise passing quarters on the second or third
+beat of untied measures; a consonant quarter-note neighbor and return; a
+descending five-note cambiata and a two-measure quarter-rest cambiata based
+on Grabner example 50; and a single optional pair of eighth notes forming a
+neighbor and return or two stepwise passing notes between consonances. At most
+one passing eighth may be dissonant. The passing third beat follows the existing third-species
+accent rule. The one-pair limit is a conservative implementation choice, not
+an absolute prohibition attributed to Grabner. `fifth_species_guitar/4` and
+`fifth_species_in_range/6` filter both voices by inclusive pitch range; they
+do not validate fingering. Further work includes additional rhythmic
+placements, dotted rhythms, other cambiata forms, ornamented suspension resolutions, and
+the exceptional freedoms discussed in §7. MusicXML encodes eighths using two
+divisions per quarter and writes both sound and notation ties. Validate
+playback and engraving in the target application.
+
+[Grabner florid-counterpoint notes](GRABNER_FLORID.md) summarize the supplied
+scans, distinguish the mixed-values exercise from later exceptional freedoms,
+and identify notation that needs transcription before implementing new rules.
+Fifth species checks the verified tie-duration rule; its present ties already
+satisfy it, so the check does not by itself broaden the generated rhythms.
+Fourth-species skeletons and fifth-species ornaments also reject successive
+perfect fifths or octaves separated only by a dissonant suspension. Fifth
+species makes a bounded randomized attempt to avoid a changed cantus pitch
+that was sounded by the counterpoint in the preceding measure; if the attempt
+fails it falls back to the ordinary search. The named penalty is separate from
+validity checks, so additional preferences can be added without banning lines.
 
 ## Multi-solution scores
 

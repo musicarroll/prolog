@@ -273,7 +273,9 @@ write_second_measures(Stream, [C|Cs], Notes, Position, Layout, Number) :-
       write_second_measures(Stream, Cs, Rest, Position, Layout, NextNumber) ).
 
 write_second_attributes(Stream, Layout) :-
-    format(Stream, '      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>', []),
+    write_counterpoint_attributes(Stream,Layout,1).
+write_counterpoint_attributes(Stream, Layout, Divisions) :-
+    format(Stream, '      <attributes><divisions>~d</divisions><time><beats>4</beats><beat-type>4</beat-type></time>', [Divisions]),
     ( Layout = piano ->
         format(Stream, '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>', [])
     ; write_single_clef(Stream, Layout) ),
@@ -420,18 +422,47 @@ write_fourth_note(Stream, [Name,Acc,Oct], Type, Tie, Voice, Staff) :-
 fifth_score_attacks(Cantus, Measures, Attacks) :-
     is_list(Cantus), length(Cantus, N), N >= 3,
     maplist(valid_xml_note, Cantus), is_list(Measures), same_length(Cantus, Measures),
-    Measures = [[rest(half),note(First,half,start)]|Rest], valid_xml_note(First),
-    fifth_score_tail(Rest, First, AttacksTail), Attacks = [First|AttacksTail].
+    Measures = [Opening|Rest],
+    ( Opening = [rest(half),note(First,half,FirstTie)], Attacks = [First|AttacksTail]
+    ; Opening = [note(Start,half,none),note(First,half,FirstTie)],
+      valid_xml_note(Start), Attacks = [Start,First|AttacksTail] ),
+    valid_xml_note(First),
+    fifth_outgoing_tie(FirstTie,First,Pending),
+    fifth_score_tail(Rest, Pending, AttacksTail).
 
-fifth_score_tail([[note(Final,whole,none)]], _, [Final]) :- valid_xml_note(Final).
-fifth_score_tail([Measure|Rest], Previous, Attacks) :-
-    Rest = [_|_], ( Rest = [[note(_,whole,none)]] -> WeakTie = none ; WeakTie = start ),
+fifth_score_tail([[note(Final,whole,none)]], none, [Final]) :- valid_xml_note(Final).
+fifth_score_tail([Measure|Rest], Pending, Attacks) :-
+    Rest = [_|_],
     ( Measure = [note(Held,half,stop), note(Weak,half,WeakTie)],
-      Held == Previous, valid_xml_note(Weak), Attacks = [Weak|Tail]
+      Pending = pending(Previous), Held == Previous, Attacks = [Weak|Tail]
     ; Measure = [note(Held,quarter,stop), note(Extra,quarter,none), note(Weak,half,WeakTie)],
-      Held == Previous, valid_xml_note(Extra), valid_xml_note(Weak), Attacks = [Extra,Weak|Tail]
+      Pending = pending(Previous), Held == Previous, valid_xml_note(Extra), Attacks = [Extra,Weak|Tail]
+    ; Measure = [note(Strong,half,none), note(Weak,half,WeakTie)],
+      Pending = none, valid_xml_note(Strong), Attacks = [Strong,Weak|Tail]
+    ; Measure = [note(Strong,quarter,none), note(Passing,quarter,none), note(Weak,half,WeakTie)],
+      Pending = none, valid_xml_note(Strong), valid_xml_note(Passing),
+      Attacks = [Strong,Passing,Weak|Tail]
+    ; Measure = [note(Strong,half,none),note(Passing,quarter,none),note(Weak,quarter,WeakTie)],
+      Pending = none, valid_xml_note(Strong), valid_xml_note(Passing),
+      Attacks = [Strong,Passing,Weak|Tail]
+    ; Measure = [note(Strong,quarter,none),note(Neighbor,eighth,none),
+                 note(Return,eighth,none),note(Weak,half,WeakTie)],
+      Pending = none, valid_xml_note(Strong), valid_xml_note(Neighbor), valid_xml_note(Return),
+      Attacks = [Strong,Neighbor,Return,Weak|Tail]
+    ; Measure = [note(Strong,quarter,none),note(Neighbor,quarter,none),
+                 note(Return,quarter,none),note(Weak,quarter,WeakTie)],
+      Pending = none, valid_xml_note(Strong), valid_xml_note(Neighbor), valid_xml_note(Return),
+      Attacks = [Strong,Neighbor,Return,Weak|Tail]
+    ; Measure = [rest(quarter),note(Strong,quarter,none),
+                 note(Third,quarter,none),note(Weak,quarter,WeakTie)],
+      Pending = none, valid_xml_note(Strong), valid_xml_note(Third),
+      Attacks = [Strong,Third,Weak|Tail]
     ),
-    fifth_score_tail(Rest, Weak, Tail).
+    valid_xml_note(Weak), fifth_outgoing_tie(WeakTie,Weak,NextPending),
+    fifth_score_tail(Rest, NextPending, Tail).
+
+fifth_outgoing_tie(none, _, none).
+fifth_outgoing_tie(start, Note, pending(Note)).
 
 write_fifth_species_xml(Cantus, Measures, Position, Filename, Layout) :-
     write_fifth_species_xml(Cantus, Measures, Position, Filename, Layout,
@@ -459,14 +490,14 @@ write_fifth_score(Stream, Cantus, Measures, Position, Layout, Title) :-
 write_fifth_measures(_, [], [], _, _, _).
 write_fifth_measures(Stream, [C|Cs], [Measure|Ms], Position, Layout, Number) :-
     format(Stream, '    <measure number="~d">~n', [Number]),
-    ( Number =:= 1 -> write_second_attributes(Stream, Layout) ; true ),
+    ( Number =:= 1 -> write_counterpoint_attributes(Stream, Layout, 2) ; true ),
     ( Layout = piano -> LowerStaff = 2 ; LowerStaff = 1 ),
     ( Position = above ->
         write_fifth_voice(Stream, Measure, 1, 1),
-        format(Stream, '      <backup><duration>4</duration></backup>~n', []),
-        write_rhythmic_voice([C], whole, 2, LowerStaff, Stream)
-    ; write_rhythmic_voice([C], whole, 1, 1, Stream),
-      format(Stream, '      <backup><duration>4</duration></backup>~n', []),
+        format(Stream, '      <backup><duration>8</duration></backup>~n', []),
+        write_fifth_note(Stream,C,whole,none,2,LowerStaff)
+    ; write_fifth_note(Stream,C,whole,none,1,1),
+      format(Stream, '      <backup><duration>8</duration></backup>~n', []),
       write_fifth_voice(Stream, Measure, 2, LowerStaff)
     ),
     format(Stream, '    </measure>~n', []),
@@ -475,11 +506,24 @@ write_fifth_measures(Stream, [C|Cs], [Measure|Ms], Position, Layout, Number) :-
 
 write_fifth_voice(_, [], _, _).
 write_fifth_voice(Stream, [rest(half)|Events], Voice, Staff) :-
-    format(Stream, '      <note><rest/><duration>2</duration><voice>~d</voice><type>half</type><staff>~d</staff></note>~n', [Voice,Staff]),
+    format(Stream, '      <note><rest/><duration>4</duration><voice>~d</voice><type>half</type><staff>~d</staff></note>~n', [Voice,Staff]),
+    write_fifth_voice(Stream, Events, Voice, Staff).
+write_fifth_voice(Stream, [rest(quarter)|Events], Voice, Staff) :-
+    format(Stream, '      <note><rest/><duration>2</duration><voice>~d</voice><type>quarter</type><staff>~d</staff></note>~n', [Voice,Staff]),
     write_fifth_voice(Stream, Events, Voice, Staff).
 write_fifth_voice(Stream, [note(Pitch,Type,Tie)|Events], Voice, Staff) :-
-    write_fourth_note(Stream, Pitch, Type, Tie, Voice, Staff),
+    write_fifth_note(Stream, Pitch, Type, Tie, Voice, Staff),
     write_fifth_voice(Stream, Events, Voice, Staff).
+
+write_fifth_note(Stream, [Name,Acc,Oct], Type, Tie, Voice, Staff) :-
+    diminution_duration_units(Type, Duration), upcase_atom(Name, Step),
+    format(Stream, '      <note><pitch><step>~w</step>', [Step]),
+    ( Acc =:= 0 -> true ; format(Stream, '<alter>~d</alter>', [Acc]) ),
+    format(Stream, '<octave>~d</octave></pitch><duration>~d</duration>', [Oct,Duration]),
+    ( Tie = none -> true ; format(Stream, '<tie type="~w"/>', [Tie]) ),
+    format(Stream, '<voice>~d</voice><type>~w</type><staff>~d</staff>', [Voice,Type,Staff]),
+    ( Tie = none -> true ; format(Stream, '<notations><tied type="~w"/></notations>', [Tie]) ),
+    format(Stream, '</note>~n', []).
 
 % Write several solutions for the same cantus as sequential, labeled sections
 % in one score. Species is first, second, third, fourth, or fifth.

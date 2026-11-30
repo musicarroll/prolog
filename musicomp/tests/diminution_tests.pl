@@ -7,16 +7,71 @@ sample_line([[c,0,4],[b,0,3],[c,0,4],[d,0,4],
 
 check_anchor(Pitch, [note(Pitch,_,_)|_]).
 
+% Audit actual sounding pitches independently of the generator's checks.
+check_extreme_placement(Line, Measures) :-
+    maplist(note_value,Line,Values), min_list(Values,Min), max_list(Values,Max),
+    check_extreme_bars(Values,Measures,Min,Max,[]).
+check_extreme_bars([],[],_,_,_).
+check_extreme_bars([Anchor|Anchors],[Bar|Bars],Min,Max,Previous) :-
+    findall(V,(member(note(N,_,_),Bar),note_value(N,V)),Pitches),
+    forall(member(V,Pitches), ((V < Min -> Anchor =:= Min ; true),
+                               (V > Max -> Anchor =:= Max ; true))),
+    (Anchor =:= Max, memberchk(Max,Previous) -> max_list(Pitches,High), High > Max ; true),
+    (Anchor =:= Min, memberchk(Min,Previous) -> min_list(Pitches,Low), Low < Min ; true),
+    check_extreme_bars(Anchors,Bars,Min,Max,Pitches).
+
+test(generated_modes_obey_extreme_placement,
+     [forall(member(Mode,[halves,quarters,neighbors,syncopated,mixed])),nondet]) :-
+    sample_line(Line), once(diminution(major,[c,0,4],Line,Mode,Measures)),
+    check_extreme_placement(Line,Measures).
+
 test(variations_preserve_anchors_and_duration,
-     [forall(member(Mode,[halves,quarters,syncopated,mixed])),nondet]) :-
+     [forall(member(Mode,[halves,quarters,neighbors,syncopated,mixed])),nondet]) :-
     sample_line(Line), once(diminution(major,[c,0,4],Line,Mode,Measures)),
     same_length(Line,Measures), maplist(check_anchor,Line,Measures),
     valid_diminution_measures(Measures),
-    diminution_attacks(Measures, Attacks),
-    forall(member(N,Attacks), (note_value(N,V), V >= 47, V =< 52)).
+    forall((nth0(I,Line,Anchor), nth0(I,Measures,Measure),
+            member(note(N,_,_),Measure)),
+           (note_value(Anchor,A), note_value(N,V),
+            (V < 47 -> A =:= 47 ; true), (V > 52 -> A =:= 52 ; true))).
+
+test(extremes_may_expand_in_their_own_measures) :-
+    diminution_measure_bounds([e,0,4],47,52,47,96),
+    diminution_measure_bounds([b,0,3],47,52,9,52),
+    diminution_measure_bounds([c,0,4],47,52,47,52).
+
+test(previous_peak_requires_a_higher_note, [fail]) :-
+    diminution_extreme_measures([50,52],
+        [[note([d,0,4],half,none),note([e,0,4],half,start)],
+         [note([e,0,4],half,stop),note([d,0,4],half,none)]], 47,52).
+test(previous_peak_allows_new_high) :-
+    diminution_extreme_measures([50,52],
+        [[note([d,0,4],half,none),note([e,0,4],half,start)],
+         [note([e,0,4],half,stop),note([f,0,4],half,none)]], 47,52).
+test(previous_trough_requires_a_lower_note, [fail]) :-
+    diminution_extreme_measures([48,47],
+        [[note([c,0,4],half,none),note([b,0,3],half,none)],
+         [note([b,0,3],half,none),note([c,0,4],half,none)]], 47,52).
+test(previous_trough_allows_new_low) :-
+    diminution_extreme_measures([48,47],
+        [[note([c,0,4],half,none),note([b,0,3],half,none)],
+         [note([b,0,3],half,none),note([a,0,3],half,none)]], 47,52).
+test(no_previous_extreme_does_not_require_expansion) :-
+    diminution_extreme_measures([50,52],
+        [[note([d,0,4],half,none),note([c,0,4],half,none)],
+         [note([e,0,4],half,none),note([d,0,4],half,none)]], 47,52).
+
+test(syncopation_anticipates_and_exceeds_both_extremes, [nondet]) :-
+    sample_line(Line),
+    once((diminution(major,[c,0,4],Line,syncopated,Measures),
+          nth0(0,Measures,BeforeLow), nth0(1,Measures,Low),
+          member(note([b,0,3],_,start),BeforeLow), member(note([a,0,3],_,none),Low),
+          nth0(4,Measures,BeforeHigh), nth0(5,Measures,High),
+          member(note([e,0,4],_,start),BeforeHigh), member(note([f,0,4],_,none),High))),
+    valid_diminution_measures(Measures).
 
 test(all_modes_reach_final_pitch_by_step,
-     [forall(member(Mode,[halves,quarters,syncopated,mixed])),nondet]) :-
+     [forall(member(Mode,[halves,quarters,neighbors,syncopated,mixed])),nondet]) :-
     sample_line(Line), once(diminution(major,[c,0,4],Line,Mode,Measures)),
     diminution_attacks(Measures, Attacks),
     append(_, [Previous,Final], Attacks),
@@ -40,6 +95,28 @@ test(dorian_diminution, [nondet]) :-
     valid_diminution_measures(Measures),
     diminution_attacks(Measures,Notes),
     forall(member(N,Notes), in_scale(N,[d,0,4],dorian)).
+
+test(neighbor_variation_contains_stepwise_return, [nondet]) :-
+    sample_line(Line), once(diminution(major,[c,0,4],Line,neighbors,Measures)),
+    member([note(A,quarter,none),note(B,quarter,none),
+            note(A,quarter,none),note(C,quarter,none)], Measures),
+    interval(A,B,Step), memberchk(Step,[1,2]),
+    interval(A,C,Departure), memberchk(Departure,[1,2]),
+    diminution_attacks(Measures,Attacks),
+    check_repeated_two_note_patterns(Attacks),
+    diminution_bar_recovery(Measures),
+    diminution_different_quarter_patterns(Measures),
+    diminution_unique_quarter_measures(Measures).
+
+test(neighbor_figure_can_go_above_and_below) :-
+    findall(B, diminution_figure(neighbors,3,[d,0,4],[c,0,4],major,48,52,none,
+                                [B,[d,0,4],_]), Bs),
+    memberchk([c,0,4],Bs), memberchk([e,0,4],Bs).
+
+test(neighbor_figure_recovers_from_cross_bar_leap) :-
+    findall(B, diminution_figure(neighbors,3,[d,0,4],[c,0,4],major,48,52,leap(3),
+                                [B,[d,0,4],_]), Bs),
+    Bs \= [], forall(member(B,Bs), (note_value(B,V), V < 50)).
 
 test(syncopation_includes_ties_and_ordinary_half_notes, [nondet]) :-
     sample_line(Line), once(diminution(major,[c,0,4],Line,syncopated,Measures)),

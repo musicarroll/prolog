@@ -2,6 +2,8 @@
 :- use_module(library(random)).
 :- use_module(library(error)).
 :- use_module(musicxml).
+:- use_module(musicomp_help).
+:- use_module(florid_rules).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Duration mapping: maps a symbolic duration to ticks.
@@ -114,6 +116,7 @@ note_to_midi(Note, Midi) :-
 % 1920  -> [143,0]     % 1920 = 15*128 + 0, so VLQ: 0x8F (15+128) then 0x00
 %
 encode_vlq(0, [0]).
+encode_vlq(240, [129,112]).
 encode_vlq(480, [131,96]).
 encode_vlq(960, [135,64]).
 encode_vlq(1440, [139,32]).
@@ -673,9 +676,19 @@ isometric_phrase(ScaleType, Root, Phrase) :-
     check_repeated_two_note_patterns(Phrase),
     check_leading_tone_rule(Phrase, Root, ScaleType).
 
-% (Optionally, if you use a global variable for storing generated phrases, you
-% might have a directive like the following at the top of your file.)
+% History is local to the current Prolog thread and persists across backtracking.
 :- nb_setval(generated_phrases, []).
+
+% Start a fresh history for the history-aware isometric generators.
+reset_generated_phrases :- nb_setval(generated_phrases, []).
+
+% Record a phrase only if it has not already been returned in this thread.
+remember_generated_phrase(Phrase, History) :-
+    nb_getval(generated_phrases, Previous),
+    \+ member(Phrase, Previous),
+    NewHistory = [Phrase|Previous],
+    nb_setval(generated_phrases, NewHistory),
+    History = NewHistory.
 
 % isometric_phrase(+ScaleType, +Root, -Phrase, -History)
 %
@@ -686,17 +699,7 @@ isometric_phrase(ScaleType, Root, Phrase) :-
 isometric_phrase(ScaleType, Root, Phrase, History) :-
     % Generate a candidate phrase (using your existing predicate)
     isometric_phrase(ScaleType, Root, Phrase),
-    % Retrieve the global history list (the phrases generated so far)
-    nb_getval(generated_phrases, PrevHistory),
-    % Check that the candidate is not already in the list.
-    ( member(Phrase, PrevHistory)
-      -> fail  % If it is already in the list, reject it.
-      ;  true  % Otherwise, continue.
-    ),
-    % Add the new phrase to the history.
-    NewHistory = [Phrase | PrevHistory],
-    nb_setval(generated_phrases, NewHistory),
-    History = NewHistory.
+    remember_generated_phrase(Phrase, History).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % isometric_phrase_constrained(+ScaleType, +Root, +Second, +SecondToLast, -Phrase)
@@ -761,17 +764,7 @@ isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase) :-
 isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase, History) :-
     % Generate a candidate phrase using the constrained predicate.
     isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase),
-    % Retrieve the global history list (the phrases generated so far).
-    nb_getval(generated_phrases, PrevHistory),
-    % Check that the candidate is not already in the history.
-    ( member(Phrase, PrevHistory)
-      -> fail  % If already present, reject this candidate.
-      ;  true  % Otherwise, proceed.
-    ),
-    % Add the new phrase to the history.
-    NewHistory = [Phrase | PrevHistory],
-    nb_setval(generated_phrases, NewHistory),
-    History = NewHistory.
+    remember_generated_phrase(Phrase, History).
 
 % choosenisosols(+Count, +CandidateLimit, +Scale, +Root, +Filename)
 % Randomly sample without replacement from the first CandidateLimit solutions.
@@ -948,25 +941,32 @@ fifth_species_midi_bytes(Cantus, Measures, Bytes) :-
     fifth_score_attacks(Cantus, Measures, Attacks),
     maplist(is_note, Cantus), maplist(is_note, Attacks),
     counterpoint_track(Cantus, whole, 0, CantusTrack),
-    append(Measures, [rest(half)|Events]),
-    fifth_midi_events(Events, [135,64], EventBytes),
+    append(Measures, AllEvents),
+    ( AllEvents = [rest(half)|Events] -> InitialDelta = [135,64]
+    ; Events = AllEvents, InitialDelta = [0] ),
+    fifth_midi_events(Events, InitialDelta, EventBytes),
     append(EventBytes, [0,255,47,0], Data),
     length(Data, Length), track_length_bytes(Length, LengthBytes),
     append([[77,84,104,100,0,0,0,6,0,1,0,2,1,224], CantusTrack,
             [77,84,114,107], LengthBytes, Data], Bytes).
 
 fifth_midi_events([], _, []).
+fifth_midi_events([rest(quarter)|Rest], [0], Bytes) :-
+    fifth_midi_events(Rest, [131,96], Bytes).
 fifth_midi_events([note(Note,Duration,start),note(Note,NextDuration,stop)|Rest], Delta, Bytes) :-
-    note_duration_value(Duration, T1), note_duration_value(NextDuration, T2),
+    fifth_note_duration(Duration, T1), fifth_note_duration(NextDuration, T2),
     Ticks is T1+T2, encode_vlq(Ticks, OffDelta),
     note_to_midi(Note, Midi),
     append([Delta,[145,Midi,64],OffDelta,[129,Midi,64],Tail], Bytes),
     fifth_midi_events(Rest, [0], Tail).
 fifth_midi_events([note(Note,Duration,none)|Rest], Delta, Bytes) :-
-    note_duration_value(Duration, Ticks), encode_vlq(Ticks, OffDelta),
+    fifth_note_duration(Duration, Ticks), encode_vlq(Ticks, OffDelta),
     note_to_midi(Note, Midi),
     append([Delta,[145,Midi,64],OffDelta,[129,Midi,64],Tail], Bytes),
     fifth_midi_events(Rest, [0], Tail).
+
+fifth_note_duration(eighth,240).
+fifth_note_duration(Duration,Ticks) :- note_duration_value(Duration,Ticks).
 
 
 :- ensure_loaded(diminution).
