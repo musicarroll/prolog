@@ -43,11 +43,11 @@ The rule choices were informed by the [University of Victoria counterpoint notes
 
 ## Second-species scope
 
-`second_species/4` builds two notes against each cantus note, ending with one longer note in each voice. Its weak-beat dissonances are strictly passing tones; tests cover the passing rule, parallel and hidden downbeat perfect intervals, MIDI timing, and MusicXML measure rhythm. It follows a deliberately conservative profile and does not implement optional opening rests, all historical melodic conventions, or a whole-note penultimate measure. It uses the same sounding-pitch comparison and range/shape restrictions as first species. The [University of California, Santa Barbara second-species notes](https://rothfarb.faculty.music.ucsb.edu/courses/103/Second_Species%282v%29.html) and [Open Music Theory](https://openmusictheory.github.io/secondSpecies.html) describe the underlying approaches. Future development could allow alternative rule profiles, more cadence patterns and rhythm representations, and test notation in a score editor.
+`second_species/4` builds two notes against each cantus note, ending with one longer note in each voice. Its weak-beat dissonances are strictly passing tones; tests cover the passing rule, consecutive downbeat perfect intervals, actual barline motion, MIDI timing, and MusicXML measure rhythm. It follows a deliberately conservative profile and does not implement optional opening rests, all historical melodic conventions, or a whole-note penultimate measure. It uses the same sounding-pitch comparison and range/shape restrictions as first species. The [University of California, Santa Barbara second-species notes](https://rothfarb.faculty.music.ucsb.edu/courses/103/Second_Species%282v%29.html) and [Open Music Theory](https://openmusictheory.github.io/secondSpecies.html) describe the underlying approaches. Future development could allow alternative rule profiles, more cadence patterns and rhythm representations, and test notation in a score editor.
 
 ## Third-species scope
 
-`third_species/4` generates four quarter notes against a whole-note cantus, with a shared whole-note ending. A two-note quarter-note motif cannot repeat immediately within the same measure. Successive four-quarter measures cannot repeat the same three-movement pattern: half and whole steps are equivalent, minor and major thirds are equivalent, and larger leaps are compared by semitone size; direction is retained. The final whole-note measure is excluded. Beat 3 must be consonant unless beats 2 and 4 are consonant and it is approached by step; the existing dissonance checks also require it to resolve as a passing or neighbor tone. Non-downbeat dissonance is limited to isolated passing or neighbor tones; double neighbors, cambiata, and optional opening rests are not implemented. It applies the second-species downbeat, motion and cadence checks, plus mostly-stepwise motion, a 16-semitone range, and unique highest and lowest pitches (allowing the same extreme at both endpoints only). Its search space grows quickly and some cantus phrases may take substantial time or yield no solution. The [UCSB third-species notes](https://rothfarb.faculty.music.ucsb.edu/courses/103/Third_Species%282v%29.html) and [Open Music Theory](https://openmusictheory.github.io/thirdSpecies.html) explain additional traditional figures that a later rule profile could support. MIDI and MusicXML preserve the four-against-one rhythm and final whole note; the schema checks do not replace testing in notation software.
+`third_species/4` generates four quarter notes against a whole-note cantus, with a shared whole-note ending. A two-note quarter-note motif cannot repeat immediately within the same measure. Successive four-quarter measures cannot repeat the same three-movement pattern: half and whole steps are equivalent, minor and major thirds are equivalent, and larger leaps are compared by semitone size; direction is retained. The final whole-note measure is excluded. Beat 3 must be consonant unless beats 2 and 4 are consonant and it is approached by step; the existing dissonance checks also require it to resolve as a passing or neighbor tone. Non-downbeat dissonance is limited to isolated passing or neighbor tones; double neighbors, cambiata, and optional opening rests are not implemented. It applies the shared stricter downbeat, motion and cadence checks, plus mostly-stepwise motion, a 16-semitone range, and unique highest and lowest pitches (allowing the same extreme at both endpoints only). Its search space grows quickly and some cantus phrases may take substantial time or yield no solution. The [UCSB third-species notes](https://rothfarb.faculty.music.ucsb.edu/courses/103/Third_Species%282v%29.html) and [Open Music Theory](https://openmusictheory.github.io/thirdSpecies.html) explain additional traditional figures that a later rule profile could support. MIDI and MusicXML preserve the four-against-one rhythm and final whole note; the schema checks do not replace testing in notation software.
 
 All species enforce unique highest and lowest sounding pitches in the counterpoint. Either extreme may occur at both the first and last notes, provided it does not occur anywhere else. This additional constraint can reduce the number of solutions or increase search time.
 
@@ -78,12 +78,28 @@ playback and engraving in the target application.
 [Grabner florid-counterpoint notes](GRABNER_FLORID.md) summarize the supplied
 scans, distinguish the mixed-values exercise from later exceptional freedoms,
 and identify notation that needs transcription before implementing new rules.
+`fifth_species_rhythmic/4` now accepts an untied event-based cantus with
+within-measure pitch changes. It uses downbeats for generation and then checks
+the actual timeline conservatively: changed-pitch bars admit consonances and
+weak-beat eighth- or quarter-note passing and neighboring dissonances. The
+counterpoint can resolve by step during a passing tone; generation offers
+attacked and held dissonances on beat two and an attacked dissonance on beat
+four, with the cantus resolving across the barline. Neighbor dissonances
+still require sustained counterpoint. Simultaneous changes
+obey the existing perfect-interval rule,
+and the final two cantus measures each retain one pitch. The interior-unison
+preference checks the actual sounding timeline. The parallel-imperfect
+preference also uses that timeline for rhythmic cantus, while the previous-bar
+overlap preference
+still uses cantus downbeats. The event exporter
+preserves reattacks, dotted halves and matching ties. This is an initial
+profile, not a general validator for Grabner's moving-voice liberties.
 Fifth species checks the verified tie-duration rule; its present ties already
 satisfy it, so the check does not by itself broaden the generated rhythms.
 Fourth-species skeletons and fifth-species ornaments also reject successive
 perfect fifths or octaves separated only by a dissonant suspension. Fifth
-species makes a bounded randomized attempt to avoid a changed cantus pitch
-that was sounded by the counterpoint in the preceding measure; if the attempt
+species makes a bounded randomized attempt to avoid interior unisons and a
+changed cantus pitch that was sounded by the counterpoint in the preceding measure; if the attempt
 fails it falls back to the ordinary search. The named penalty is separate from
 validity checks, so additional preferences can be added without banning lines.
 

@@ -2,6 +2,103 @@
 :- ensure_loaded('../musicomp.pl').
 :- use_module(library(sgml)).
 
+test(leading_tone_downbeat_rejects_tied_octave, [fail]) :-
+    counterpoint_leading_tone_downbeats([[c,0,4],[b,0,3]],fifth,
+        [[note([e,0,4],whole,none)],[note([b,0,4],half,stop),note([a,0,4],half,none)]]).
+test(leading_tone_downbeat_accepts_rest_and_third) :-
+    counterpoint_leading_tone_downbeats([[c,0,4],[b,0,3]],fifth,
+        [[rest(half),note([e,0,4],half,none)],[note([d,0,4],whole,none)]]).
+test(generated_first_species_avoids_leading_tone_doubling, [nondet]) :-
+    C = [[c,0,4],[b,0,3],[c,0,4],[d,0,4],
+         [c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    once(first_species(major,C,above,P)),
+    counterpoint_leading_tone_downbeats(C,first,P).
+test(florid_barline_rejects_similar_skips, [fail]) :-
+    florid_barline_motion([[c,0,4],[e,0,4]],
+        [[note([e,0,4],whole,none)],[note([g,0,4],whole,none)]]).
+test(florid_barline_accepts_tied_note, [nondet]) :-
+    florid_barline_motion([[c,0,4],[e,0,4]],
+        [[note([g,0,4],whole,start)],[note([g,0,4],whole,stop)]]).
+test(florid_barline_accepts_opening_rest, [nondet]) :-
+    florid_barline_motion([[c,0,4],[e,0,4]],
+        [[note([e,0,4],whole,none)],
+         [rest(quarter),note([g,0,4],dotted_half,none)]]).
+test(florid_suspension_rejects_octave_resolution, [fail]) :-
+    florid_suspension_resolutions([[c,0,4]],
+        [[note([d,0,5],half,stop),note([c,0,5],half,none)]]).
+test(florid_suspension_accepts_third_resolution) :-
+    florid_suspension_resolutions([[c,0,4]],
+        [[note([f,0,4],half,stop),note([e,0,4],half,none)]]).
+test(florid_barline_uses_last_moving_cantus_pitch, [fail]) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],half,none)],
+         [note([f,0,4],whole,none)]],
+    setup_call_cleanup(nb_setval(musicomp_rhythmic_cantus,C),
+        florid_barline_motion([[c,0,4],[f,0,4]],
+            [[note([e,0,4],whole,none)],[note([g,0,4],whole,none)]]),
+        nb_delete(musicomp_rhythmic_cantus)).
+test(florid_suspension_uses_cantus_at_resolution, [fail]) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],half,none)]],
+    setup_call_cleanup(nb_setval(musicomp_rhythmic_cantus,C),
+        florid_suspension_resolutions([[c,0,4]],
+            [[note([f,0,5],half,stop),note([d,0,5],half,none)]]),
+        nb_delete(musicomp_rhythmic_cantus)).
+
+test(measure_span_accepts_major_tenth) :-
+    counterpoint_bar_span([[c,0,4]], [[g,0,4],[e,0,5]]).
+test(measure_span_rejects_wider_than_tenth, [fail]) :-
+    counterpoint_bar_span([[c,0,4]], [[g,0,4],[f,0,5]]).
+test(measure_span_applies_below_cantus, [fail]) :-
+    counterpoint_bar_span([[f,0,5]], [[e,0,5],[c,0,4]]).
+test(measure_span_counts_tied_notes_and_ignores_rest, [fail]) :-
+    counterpoint_static_spacing([[c,0,4]],fifth,
+        [[rest(quarter),note([f,0,5],quarter,stop),note([e,0,5],half,none)]]).
+test(measure_span_checks_all_rhythmic_cantus_pitches, [fail]) :-
+    C = [note([c,0,4],half,none),note([d,0,4],half,none)],
+    P = [note([e,0,4],half,none),note([f,0,5],half,none)],
+    rhythmic_frames(C,P,Frames), maplist(rhythmic_frame_valid(above),Frames),
+    rhythmic_measure_span(C,P).
+test(measure_span_accepts_rhythmic_tenth_with_rest) :-
+    rhythmic_measure_span([note([c,0,4],half,none),note([d,0,4],half,none)],
+                          [rest(half),note([e,0,5],half,stop)]).
+
+test(parallel_imperfect_preference_counts_only_after_three,
+     [forall(member(Upper,[[[e,0,4],[f,0,4],[g,0,4],[a,0,4]],
+                           [[a,0,4],[b,0,4],[c,0,5],[d,0,5]],
+                           [[e,0,5],[f,0,5],[g,0,5],[a,0,5]]]))]) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[f,0,4]],
+    voice_preference_penalty(parallel_imperfects,C,first,Upper,1),
+    C = [A,B,D,_], Upper = [W,X,Y,_],
+    voice_preference_penalty(parallel_imperfects,[A,B,D],first,[W,X,Y],0).
+test(parallel_imperfect_preference_resets_on_voice_movement) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[f,0,4]],
+    Bars = [[[e,0,4]],[[f,0,4],[g,0,4],[f,0,4]],[[g,0,4]],[[a,0,4]]],
+    imperfect_parallel_penalty(C,Bars,0).
+test(parallel_imperfect_preference_resets_on_rest) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[f,0,4]],
+    Bars = [[[e,0,4]],[rest,[f,0,4]],[[g,0,4]],[[a,0,4]]],
+    imperfect_parallel_penalty(C,Bars,0).
+test(parallel_imperfect_preference_resets_on_contrary_motion) :-
+    C = [[c,0,4],[d,0,4],[c,0,4],[d,0,4]],
+    P = [[e,0,4],[f,0,4],[e,0,4],[f,0,4]],
+    voice_preference_penalty(parallel_imperfects,C,first,P,1),
+    imperfect_parallel_penalty([[c,0,4],[d,0,4]],[[[e,0,4]],[[b,0,3]]],0).
+test(parallel_imperfect_preference_distinguishes_compound_intervals) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[f,0,4]],
+    P = [[e,0,4],[f,0,4],[g,0,5],[a,0,5]],
+    voice_preference_penalty(parallel_imperfects,C,first,P,0).
+test(parallel_imperfect_preference_counts_each_extra_interval) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[f,0,4],[g,0,4]],
+    P = [[e,0,4],[f,0,4],[g,0,4],[a,0,4],[b,0,4]],
+    voice_preference_penalty(parallel_imperfects,C,first,P,2).
+test(parallel_imperfect_preference_uses_actual_rhythmic_cantus) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([e,0,4],quarter,none),note([f,0,4],quarter,none)]],
+    P = [[note([e,0,4],quarter,none),note([f,0,4],quarter,none),
+          note([g,0,4],quarter,none),note([a,0,4],quarter,none)]],
+    setup_call_cleanup(nb_setval(musicomp_rhythmic_cantus,C),
+        voice_preference_penalty(parallel_imperfects,[[c,0,4]],fifth,P,1),
+        nb_delete(musicomp_rhythmic_cantus)).
+
 test(help_index_points_to_loaded_predicates) :-
     findall(Indicator, musicomp_predicate(Indicator,_,_,_), Indicators),
     Indicators \= [], sort(Indicators, Unique), same_length(Indicators, Unique),
@@ -37,6 +134,67 @@ test(canonical_flat) :- canonical_note([d,-1,4], [c,1,4]).
 test(canonical_octave) :- canonical_note([c,-1,4], [b,0,3]).
 test(middle_c_midi) :- note_to_midi([c,0,4], 60).
 test(enharmonic_interval) :- interval([c,1,4], [d,-1,4], 0).
+test(isometric_interval_quality_allows_ordinary_intervals_and_upward_minor_sixth) :-
+    forall(member(A-B,[[c,0,4]-[d,0,4],[c,0,4]-[e,-1,4],
+                       [c,0,4]-[f,0,4],[c,0,4]-[g,0,4],
+                       [e,0,4]-[c,0,5],[c,1,4]-[e,1,4],
+                       [c,0,4]-[c,0,5]]),
+           check_isometric_interval_quality([A,B])).
+test(isometric_interval_quality_rejects_sixths_sevenths_and_altered_intervals) :-
+    forall(member(A-B,[[c,0,5]-[e,0,4],
+                       [c,0,4]-[a,0,4],[a,0,4]-[c,0,4],
+                       [c,0,4]-[b,0,4],[b,0,4]-[c,0,4],
+                       [c,0,4]-[b,-1,4],[b,-1,4]-[c,0,4],
+                       [f,0,4]-[b,0,4],[b,0,4]-[f,0,4],
+                       [c,1,4]-[f,0,4],[f,0,4]-[c,1,4],
+                       [a,0,3]-[b,1,3],[c,0,4]-[c,1,4],
+                       [b,0,3]-[a,-1,4]]),
+           \+ check_isometric_interval_quality([A,B])).
+test(isometric_quality_accepts_correctly_spelled_enharmonic_equivalent, [nondet]) :-
+    check_isometric_interval_quality([[c,1,4],[e,1,4]]),
+    \+ check_isometric_interval_quality([[c,1,4],[f,0,4]]).
+isometric_altered_interval_fixture(
+    [[c,1,4],[f,0,4],[d,1,4],[f,1,4],
+     [g,1,4],[f,1,4],[d,1,4],[c,1,4]]).
+test(isometric_generators_reject_notated_diminished_fourth, [nondet]) :-
+    isometric_altered_interval_fixture(P), Root=[c,1,4],
+    isometric_range_within(P), last_preceded_by_second(P), single_highest(P),
+    check_isometric_leaps(P), check_sixths(P), no_consecutive_repeats(P),
+    no_sevenths(P), no_interval_exceeds_octave(P), check_tritones(P),
+    check_isometric_broken_triads(P), check_repeated_two_note_patterns(P),
+    check_leading_tone_rule(P,Root,major),
+    \+ isometric_phrase(major,Root,P),
+    \+ isometric_phrase_constrained(major,Root,[f,0,4],[d,1,4],P),
+    \+ isometric_phrase_extreme(major,Root,up,[g,1,4],5,P).
+test(isometric_history_generators_reject_altered_interval_without_recording) :-
+    isometric_altered_interval_fixture(P), Root=[c,1,4],
+    nb_getval(generated_phrases,Old),
+    setup_call_cleanup(reset_generated_phrases,
+        (\+ isometric_phrase(major,Root,P,_),
+         \+ isometric_phrase_constrained(major,Root,[f,0,4],[d,1,4],P,_),
+         nb_getval(generated_phrases,[])),
+        nb_setval(generated_phrases,Old)).
+test(isometric_generators_keep_upward_minor_sixths, [nondet]) :-
+    P = [[c,0,4],[e,0,4],[c,0,5],[b,0,4],
+         [g,0,4],[f,0,4],[d,0,4],[c,0,4]],
+    once(isometric_phrase(major,[c,0,4],P)),
+    once(isometric_phrase_constrained(major,[c,0,4],[e,0,4],[d,0,4],P)),
+    once(isometric_phrase_extreme(major,[c,0,4],up,[c,0,5],3,P)).
+test(isometric_uses_key_spelling_for_upward_minor_sixth, [nondet]) :-
+    P = [[c,0,4],[a,-1,4],[g,0,4],[f,0,4],
+         [e,-1,4],[f,0,4],[d,0,4],[c,0,4]],
+    once(isometric_phrase(minor,[c,0,4],P)),
+    once(isometric_phrase_constrained(minor,[c,0,4],[a,-1,4],[d,0,4],P)),
+    once(isometric_phrase_extreme(minor,[c,0,4],up,[g,1,4],2,P)).
+test(isometric_scale_spelling_uses_single_accidentals) :-
+    isometric_scale_spelling([c,0,4],minor,[g,1,4],[a,-1,4]),
+    isometric_scale_spelling([c,1,4],major,[f,0,4],[e,1,4]),
+    isometric_scale_spelling([d,0,4],major,[g,-1,4],[f,1,4]),
+    isometric_scale_spelling([b,-1,3],major,[d,1,4],[e,-1,4]),
+    isometric_scale_spelling([c,1,4],major,[c,0,4],[b,1,3]).
+test(isometric_scale_spelling_does_not_duplicate_sounding_candidates) :-
+    findall(N,isometric_phrase_notes([N],[c,0,4],minor),Notes),
+    maplist(note_value,Notes,Values), sort(Values,Unique), same_length(Values,Unique).
 test(enharmonic_repeat, [fail]) :- no_consecutive_repeats([[c,1,4],[d,-1,4]]).
 test(candidate_deduplication) :-
     findall(N, phrase_notes([N], [c,0,4], major), Notes),
@@ -72,6 +230,100 @@ test(dorian_isometric_generation, [nondet]) :-
             [d,0,4],[f,0,4],[e,0,4],[d,0,4]],
     isometric_phrase(dorian,[d,0,4],Line),
     isometric_phrase_constrained(dorian,[d,0,4],[c,0,4],[e,0,4],Line).
+test(isometric_located_extremes_generate_unique_pitch,
+     [forall(member(Direction-Extreme,[up-[e,0,4],down-[a,0,3]])),nondet]) :-
+    findnsols(10,Line,isometric_phrase_extreme(major,[c,0,4],Direction,Extreme,6,Line),Lines),
+    length(Lines,10), sort(Lines,Unique), length(Unique,10), note_value(Extreme,ExtremeValue),
+    forall(member(Line,Lines),
+        (Line=[[c,0,4]|_], last(Line,[c,0,4]), nth1(6,Line,Extreme),
+         maplist(note_value,Line,Values), include(=(ExtremeValue),Values,[ExtremeValue]),
+         (Direction=up -> max_list(Values,ExtremeValue) ; min_list(Values,ExtremeValue)),
+         isometric_range_within(Line), last_preceded_by_second(Line),
+         check_isometric_leaps(Line), check_sixths(Line), no_consecutive_repeats(Line),
+         no_sevenths(Line), no_interval_exceeds_octave(Line), check_tritones(Line),
+         check_isometric_broken_triads(Line), check_repeated_two_note_patterns(Line),
+         check_leading_tone_rule(Line,[c,0,4],major))).
+test(isometric_located_high_preserves_existing_rules, [nondet]) :-
+    once(isometric_phrase_extreme(major,[c,0,4],up,[e,0,4],6,Line)),
+    once(isometric_phrase(major,[c,0,4],Line)).
+test(isometric_located_low_allows_tonic_as_repeated_high, [nondet]) :-
+    Line = [[c,0,4],[b,0,3],[a,0,3],[b,0,3],
+            [g,0,3],[a,0,3],[b,0,3],[c,0,4]],
+    once(isometric_phrase_extreme(major,[c,0,4],down,[g,0,3],5,Line)),
+    \+ single_highest(Line).
+test(isometric_located_extreme_accepts_enharmonic_input, [nondet]) :-
+    once(isometric_phrase_extreme(major,[d,0,4],up,[g,-1,4],6,Line)),
+    nth1(6,Line,[f,1,4]).
+test(isometric_located_extreme_supports_dorian, [nondet]) :-
+    Line = [[d,0,4],[c,0,4],[d,0,4],[e,0,4],
+            [d,0,4],[f,0,4],[e,0,4],[d,0,4]],
+    once(isometric_phrase_extreme(dorian,[d,0,4],up,[f,0,4],6,Line)).
+test(isometric_located_extreme_works_with_triple_export, [nondet]) :-
+    once(isometric_phrase_extreme(major,[c,0,4],down,[a,0,3],6,Line)),
+    triple_isometric(Line,Measures), tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_triple_musicxml([Measures],File,piano),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(beats,_,['3']),Doc)), delete_file(File)).
+test(isometric_located_extreme_outside_scale, [fail]) :-
+    isometric_phrase_extreme(major,[c,0,4],up,[f,1,4],6,_).
+test(isometric_located_extreme_on_opening, [fail]) :-
+    isometric_phrase_extreme(major,[c,0,4],up,[e,0,4],1,_).
+test(isometric_located_extreme_on_final_measure, [fail]) :-
+    length(Line,8), isometric_phrase_extreme(major,[c,0,4],up,[e,0,4],8,Line).
+test(isometric_located_penultimate_extreme_must_approach_by_step, [fail]) :-
+    isometric_phrase_extreme(major,[c,0,4],up,[e,0,4],11,_).
+test(isometric_located_extreme_wrong_direction, [fail]) :-
+    isometric_phrase_extreme(major,[c,0,4],down,[e,0,4],6,_).
+test(isometric_located_extreme_beyond_octave, [fail]) :-
+    isometric_phrase_extreme(major,[c,0,4],up,[d,0,5],6,_).
+test(isometric_located_extreme_rejects_duplicate_sounding_peak, [fail]) :-
+    Line = [[d,0,4],[e,0,4],[f,1,4],[e,0,4],
+            [d,0,4],[g,-1,4],[e,0,4],[d,0,4]],
+    isometric_phrase_extreme(major,[d,0,4],up,[f,1,4],6,Line).
+test(isometric_guitar_prefers_standard_tuning, [nondet]) :-
+    findnsols(5,Line-Tuning,
+              isometric_phrase_extreme_guitar(minor,[c,0,4],up,[a,-1,4],6,Line,Tuning),
+              Results),
+    length(Results,5),
+    forall(member(Line-standard,Results),
+           forall(member(Note,Line),isometric_note_within(40,88,Note))),
+    forall(member(_-Tuning,Results),Tuning==standard).
+test(isometric_guitar_drop_d_extreme_is_available, [nondet]) :-
+    once(isometric_phrase_extreme_guitar(major,[c,0,4],down,[d,0,3],6,Line,Tuning)),
+    Tuning==drop_d, nth1(6,Line,[d,0,3]),
+    forall(member(Note,Line),isometric_note_within(38,88,Note)).
+test(isometric_drop_d_exports_sounding_low_d, [nondet]) :-
+    once(isometric_phrase_extreme_guitar(major,[c,0,4],down,[d,0,3],6,Line,drop_d)),
+    triple_isometric(Line,Measures), tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_triple_musicxml([Measures],File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element('clef-octave-change',_,['-1']),Doc),
+         sub_term(element(measure,[number='6'],Content),Doc),
+         member(element(note,_,Note),Content), member(element(pitch,_,Pitch),Note),
+         member(element(step,_,['D']),Pitch), member(element(octave,_,['2']),Pitch)),
+        delete_file(File)).
+test(isometric_guitar_rejects_below_drop_d, [fail]) :-
+    isometric_phrase_extreme_guitar(major,[c,0,4],down,[c,0,3],6,_,_).
+test(isometric_guitar_rejects_drop_d_when_standard_tuning_suffices, [fail]) :-
+    isometric_phrase_extreme_guitar(major,[c,0,4],down,[e,0,3],6,_,drop_d).
+test(isometric_guitar_standard_range_includes_endpoints) :-
+    isometric_note_within(40,88,[e,0,3]), isometric_note_within(40,88,[e,0,7]),
+    \+ isometric_note_within(40,88,[d,1,3]), \+ isometric_note_within(40,88,[f,0,7]).
+test(isometric_guitar_variants_accept_both_tunings, [nondet]) :-
+    Standard = [[c,0,4],[b,0,3],[c,0,4],[d,0,4],
+                [c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    DropD = [[c,0,4],[b,0,3],[e,0,3],[f,0,3],
+             [e,0,3],[d,0,3],[d,0,4],[c,0,4]],
+    once(isometric_phrase_guitar(major,[c,0,4],Standard,standard)),
+    once(isometric_phrase_guitar(major,[c,0,4],DropD,Tuning)), Tuning==drop_d,
+    once(isometric_phrase_constrained_guitar(major,[c,0,4],[b,0,3],[d,0,4],Standard,standard)),
+    once(isometric_phrase_constrained_guitar(major,[c,0,4],[b,0,3],[d,0,4],DropD,OtherTuning)),
+    OtherTuning==drop_d.
+test(isometric_default_still_allows_piano_range, [nondet]) :-
+    once(isometric_phrase_extreme(major,[c,0,4],down,[c,0,3],6,Line)),
+    nth1(6,Line,[c,0,3]).
 test(minor_subtonic, [nondet]) :-
     check_leading_tone_rule([[c,0,4],[g,0,4],[a,0,4]], [a,0,4], minor).
 test(isometric_broken_triad_fifth_then_third, [fail]) :-
@@ -217,13 +469,13 @@ check_second_pairs([C], [N]) :- upper_consonance(C, N).
 check_second_pairs([C,Next|Cs], [Down,Weak,NextDown|Rest]) :-
     upper_consonance(C, Down),
     second_passing_rule(C, Down, Weak, NextDown),
-    second_downbeat_rule(C, Next, Down, NextDown),
+    second_species_downbeat_rule(C, Next, Down, NextDown),
     check_second_pairs([Next|Cs], [NextDown|Rest]).
 
 test(second_species_minor_cadence, [nondet]) :-
     C = [[a,0,3],[b,0,3],[c,0,4],[d,0,4],[c,0,4],[b,0,3],[a,0,3]],
-    once(second_species(minor, C, above, P)),
-    append(_, [[g,1,4],[a,0,4]], P).
+    once((second_species(minor, C, above, P),
+          append(_, [[g,1,4],[a,0,4]], P))).
 
 test(second_passing_dissonance) :-
     second_passing_rule([c,0,4],[e,0,4],[f,0,4],[g,0,4]).
@@ -232,7 +484,7 @@ test(second_neighbor_dissonance_rejected, [fail]) :-
 test(second_leap_to_dissonance_rejected, [fail]) :-
     second_passing_rule([c,0,4],[c,0,5],[f,0,4],[e,0,4]).
 test(second_parallel_downbeat_fifths_rejected, [fail]) :-
-    second_downbeat_rule([c,0,4],[d,0,4],[g,0,4],[a,0,4]).
+    second_species_downbeat_rule([c,0,4],[d,0,4],[g,0,4],[a,0,4]).
 
 test(second_species_midi_timing, [nondet]) :-
     second_species_midi_bytes([[c,0,4],[d,0,4]],
@@ -271,6 +523,7 @@ test(second_species_xml_below, [nondet]) :-
 
 test(third_species_above, [nondet]) :-
     example_cantus(C), once(third_species(major, C, above, P)),
+    counterpoint_static_spacing(C,third,P),
     length(C, N), length(P, M), M =:= 4*N-3, unique_extremes(P),
     check_third_measures(C, P), check_measure_patterns(P).
 test(third_species_below, [nondet]) :-
@@ -278,8 +531,8 @@ test(third_species_below, [nondet]) :-
     length(P, 29), check_measure_patterns(P).
 test(third_species_minor_cadence, [nondet]) :-
     C = [[a,0,3],[b,0,3],[a,0,3]],
-    once(third_species(minor, C, P)),
-    append(_, [[g,1,4],[a,0,4]], P).
+    once((third_species(minor, C, P),
+          append(_, [[g,1,4],[a,0,4]], P))).
 
 check_third_measures([C], [N]) :- upper_consonance(C, N).
 check_third_measures([C,Next|Cs], [A,B,D,E,F|Rest]) :-
@@ -289,8 +542,29 @@ check_third_measures([C,Next|Cs], [A,B,D,E,F|Rest]) :-
     third_dissonance_rule(C, A, B, D),
     third_dissonance_rule(C, B, D, E),
     third_dissonance_rule(C, D, E, F),
-    second_downbeat_rule(C, Next, A, F),
+    third_species_accented_perfect_rule(C, Next, A, D, F),
     check_third_measures([Next|Cs], [F|Rest]).
+
+test(third_similar_downbeats_with_contrary_barline_are_allowed, [nondet]) :-
+    C=[[c,0,4],[b,0,3],[c,0,4],[d,0,4],[c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    P=[[c,0,4],[d,0,4],[e,0,4],[f,0,4],[g,0,4],[f,0,4],[g,0,4],[d,0,4],
+       [e,0,4],[d,0,4],[e,0,4],[g,0,4],[b,0,4],[a,0,4],[g,0,4],[a,0,4],
+       [e,0,4],[f,0,4],[e,0,4],[g,0,4],[c,0,5],[b,0,4],[a,0,4],[g,0,4],
+       [a,0,4],[d,0,5],[c,0,5],[b,0,4],[c,0,5]],
+    \+ second_downbeat_rule([e,0,4],[d,0,4],[c,0,5],[a,0,4]),
+    third_species_accented_perfect_rule([e,0,4],[d,0,4],[c,0,5],[a,0,4],[a,0,4]),
+    species_transition([e,0,4],[d,0,4],[g,0,4],[a,0,4],none,_),
+    once(third_species_base(ordered,major,C,above,P)),
+    once(counterpoint_extreme_relation(C,third,P,_)).
+
+test(third_parallel_downbeat_fifths_rejected, [fail]) :-
+    third_species_accented_perfect_rule([c,0,4],[d,0,4],[g,0,4],[e,0,4],[a,0,4]).
+test(third_parallel_downbeat_octaves_rejected, [fail]) :-
+    third_species_accented_perfect_rule([c,0,4],[d,0,4],[c,0,5],[e,0,4],[d,0,5]).
+test(third_parallel_from_beat_three_rejected, [fail]) :-
+    third_species_accented_perfect_rule([c,0,4],[d,0,4],[a,0,4],[g,0,4],[a,0,4]).
+test(third_actual_similar_barline_to_perfect_rejected, [fail]) :-
+    species_transition([c,0,4],[d,0,4],[e,0,4],[a,0,4],none,_).
 
 test(third_dissonant_passing, [nondet]) :-
     third_dissonance_rule([c,0,4],[c,0,5],[b,0,4],[a,0,4]).
@@ -399,6 +673,66 @@ test(fourth_delayed_parallel_octaves_rejected, [fail]) :-
     fourth_no_delayed_perfect([c,0,4],[b,0,3],[c,0,5],[b,0,4]).
 test(fourth_delayed_parallel_fifths_rejected, [fail]) :-
     fourth_no_delayed_perfect([c,0,4],[b,0,3],[f,0,3],[e,0,3]).
+test(fourth_weak_beat_parallel_fifths_rejected, [fail]) :-
+    fourth_weak_perfect_rule([c,0,4],[e,0,4],[g,0,4],[b,0,4]).
+test(fourth_weak_beat_parallel_octaves_rejected, [fail]) :-
+    fourth_weak_perfect_rule([c,0,4],[e,0,4],[c,0,5],[e,0,5]).
+test(fourth_weak_beat_imperfect_to_fifth_allowed) :-
+    fourth_weak_perfect_rule([c,0,4],[e,0,4],[e,0,4],[b,0,4]).
+test(fourth_review_example_with_weak_fifths_rejected, [fail]) :-
+    C=[[c,0,4],[e,0,4],[d,0,4],[f,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    P=[[rest,[g,0,4]],[tie([g,0,4]),[b,0,4]],[tie([b,0,4]),[a,0,4]],
+       [tie([a,0,4]),[d,0,5]],[tie([d,0,5]),[c,0,5]],
+       [tie([c,0,5]),[b,0,4]],[[c,0,5]]],
+    fourth_species_base(major,C,above,P).
+test(fourth_review_example_with_weak_octaves_rejected, [fail]) :-
+    C=[[c,0,4],[e,0,4],[f,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    P=[[rest,[c,0,5]],[tie([c,0,5]),[e,0,5]],[tie([e,0,5]),[d,0,5]],
+       [tie([d,0,5]),[c,0,5]],[tie([c,0,5]),[b,0,4]],[[c,0,5]]],
+    fourth_species_base(major,C,above,P).
+test(fourth_generated_examples_have_no_repeated_weak_perfects, [nondet]) :-
+    C=[[c,0,4],[d,0,4],[f,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    forall(member(Position,[above,below]),
+        (once(fourth_species(major,C,Position,P)),
+         append(Initial,[_],P),maplist(last,Initial,Weak),append(WeakCantus,[_],C),
+         maplist(interval,WeakCantus,Weak,Intervals),
+         \+ (append(_,[A,B|_],Intervals),Class is A mod 12,Class=:=B mod 12,memberchk(Class,[0,7])))).
+test(fourth_tied_interior_unison_is_a_preference, [nondet]) :-
+    C=[[c,0,4],[d,0,4],[f,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    P=[[rest,[g,0,4]],[tie([g,0,4]),[f,0,4]],[tie([f,0,4]),[a,0,4]],
+       [tie([a,0,4]),[g,0,4]],[[a,0,4],[b,0,4]],[[c,0,5]]],
+    voice_preference_penalty(interior_unison,C,fourth,P,1),
+    fourth_species_base(major,C,above,P).
+fourth_unison_preference_fixture(P) :-
+    (P=[[rest,[b,0,3]],[tie([b,0,3]),[e,0,4]],[tie([e,0,4]),[f,0,4]],[[g,0,4]]]
+    ;P=[[rest,[b,0,3]],[tie([b,0,3]),[f,0,4]],[tie([f,0,4]),[e,0,4]],[[g,0,4]]]).
+fourth_unison_fallback_fixture([[rest,[b,0,3]],[tie([b,0,3]),[e,0,4]],
+                               [tie([e,0,4]),[f,0,4]],[[g,0,4]]]).
+fourth_random_unison_fallback(P) :-
+    random_between(1,100000,_),fourth_unison_fallback_fixture(P).
+test(fourth_prefers_no_interior_unison, [nondet]) :-
+    C=[[c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,4,4,random)),
+        (contour_trial_result(fourth,fourth_unison_preference_fixture,C,P),
+         voice_preference_penalty(interior_unison,C,fourth,P,0)),
+        nb_delete(musicomp_contour)).
+test(fourth_interior_unison_fallback_remains_available, [nondet]) :-
+    C=[[c,0,4],[e,0,4],[d,0,4],[c,0,4]],
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,4,4,random)),
+        (contour_trial_result(fourth,fourth_unison_fallback_fixture,C,P),
+         voice_preference_penalty(interior_unison,C,fourth,P,1)),
+        nb_delete(musicomp_contour)).
+test(fourth_failed_unison_preference_restores_random_stream, [nondet]) :-
+    C=[[c,0,4],[e,0,4],[d,0,4],[c,0,4]],getrand(Original),
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,4,4,random)),
+        (set_random(seed(57)),getrand(Before),
+         once(contour_trial_result(fourth,fourth_random_unison_fallback,C,_)),getrand(Actual),
+         setrand(Before),
+         call_with_inference_limit(once((prefer_voice_extremes(fourth_random_unison_fallback,C,fourth,P),
+             contour_target_extreme(fourth,P),voice_preference_penalty(parallel_imperfects,C,fourth,P,0))),
+             20000,Status),Status\==inference_limit_exceeded,getrand(Expected),
+         assertion(Actual==Expected)),
+        (nb_delete(musicomp_contour),setrand(Original))).
 test(fourth_nine_eight_after_sixth_allowed) :-
     fourth_no_delayed_perfect([e,0,4],[b,0,3],[c,0,5],[b,0,4]).
 test(fourth_seven_six_suspension, [nondet]) :-
@@ -468,6 +802,7 @@ test(different_leap_size_allowed) :-
 
 test(fifth_species_above_mixed_rhythm, [nondet]) :-
     example_cantus(C), once(fifth_species(major,C,above,P)),
+    counterpoint_static_spacing(C,fifth,P),
     grabner_ties_valid(P),
     forall((nth0(I,C,Previous), J is I+1, nth0(J,C,Current),
             nth0(J,P,[note(Held,_,stop),note(Resolution,_,_)|_])),
@@ -533,11 +868,39 @@ test(voice_preference_ignores_unchanged_cantus) :-
     P = [[note([c,0,4],half,none)], [note([c,0,5],whole,none)]],
     voice_preference_total(C,fifth,P,0).
 
+test(voice_preference_counts_interior_unison) :-
+    C = [[c,0,4],[d,0,4],[e,0,4],[c,0,4]],
+    P = [[note([g,0,4],whole,none)],[note([a,0,4],whole,none)],
+         [note([e,0,4],half,stop),note([g,0,4],half,none)],
+         [note([c,0,4],whole,none)]],
+    voice_preference_penalty(interior_unison,C,fifth,P,1).
+test(voice_preference_does_not_penalize_endpoint_unisons) :-
+    C = [[c,0,4],[d,0,4],[c,0,4]],
+    P = [[note([c,0,4],whole,none)],[note([f,0,4],whole,none)],
+         [note([c,0,4],whole,none)]],
+    voice_preference_penalty(interior_unison,C,fifth,P,0).
+
+test(rhythmic_unison_preference_uses_sounding_timeline) :-
+    C = [[note([c,0,4],whole,none)],
+         [note([d,0,4],half,none),note([e,0,4],half,none)],
+         [note([c,0,4],whole,none)]],
+    P = [[note([g,0,4],whole,none)],
+         [note([f,0,4],half,none),note([e,0,4],half,none)],
+         [note([g,0,4],whole,none)]],
+    Anchors = [[c,0,4],[d,0,4],[c,0,4]],
+    voice_preference_penalty(interior_unison,Anchors,fifth,P,0),
+    setup_call_cleanup(nb_setval(musicomp_rhythmic_cantus,C),
+        voice_preference_penalty(interior_unison,Anchors,fifth,P,1),
+        nb_delete(musicomp_rhythmic_cantus)).
+
 voice_preference_fixture(P) :-
     ( P = [[note([e,0,4],half,none)],[note([b,0,4],half,none)],[note([a,0,4],whole,none)]]
     ; P = [[note([f,0,4],half,none)],[note([b,0,4],half,none)],[note([a,0,4],whole,none)]] ).
 voice_preference_only_fallback([[note([e,0,4],half,none)],
                                 [note([b,0,4],half,none)],[note([a,0,4],whole,none)]]).
+voice_preference_only_unison([[note([f,0,4],whole,none)],
+                               [note([e,0,4],half,none),note([b,0,4],half,none)],
+                               [note([a,0,4],whole,none)]]).
 
 test(voice_preference_tries_lower_penalty_first, [nondet]) :-
     C = [[c,0,4],[e,0,4],[d,0,4]],
@@ -553,6 +916,12 @@ test(voice_preference_retains_fallback, [nondet]) :-
     setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,3,2,random)),
         (contour_trial_result(fifth,voice_preference_only_fallback,C,P),
          voice_preference_total(C,fifth,P,1)),
+        nb_delete(musicomp_contour)).
+test(interior_unison_preference_retains_fallback, [nondet]) :-
+    C = [[c,0,4],[e,0,4],[d,0,4]],
+    setup_call_cleanup(nb_setval(musicomp_contour,contour(up,0.6,3,2,random)),
+        (contour_trial_result(fifth,voice_preference_only_unison,C,P),
+         voice_preference_penalty(interior_unison,C,fifth,P,1)),
         nb_delete(musicomp_contour)).
 
 test(fifth_eighth_passing_ascending) :-
@@ -735,6 +1104,200 @@ test(fifth_guitar_range_checks_both_voices, [nondet]) :-
 test(fifth_guitar_range_rejects_low_cantus, [fail]) :-
     fifth_species_guitar(major,[[c,0,3],[d,0,3],[c,0,3]],above,_).
 
+test(rhythmic_cantus_preserves_dotted_reattack) :-
+    C = [[note([c,0,4],whole,none)],
+         [note([d,0,4],dotted_half,none),note([d,0,4],quarter,none)],
+         [note([c,0,4],whole,none)]],
+    once(rhythmic_cantus_input(major,C,[[c,0,4],[d,0,4],[c,0,4]])).
+test(rhythmic_cantus_rejects_incomplete_measure, [fail]) :-
+    rhythmic_cantus_input(major,
+        [[note([c,0,4],quarter,none)],[note([d,0,4],whole,none)],
+         [note([c,0,4],whole,none)]],_).
+test(rhythmic_cantus_rejects_out_of_scale_inner_note, [fail]) :-
+    rhythmic_cantus_input(major,
+        [[note([c,0,4],half,none),note([c,1,4],half,none)],
+         [note([d,0,4],whole,none)],[note([c,0,4],whole,none)]],_).
+test(rhythmic_cantus_allows_minor_raised_seventh_at_cadence) :-
+    once(rhythmic_cantus_input(minor,
+        [[note([a,0,3],whole,none)],
+         [note([g,1,3],dotted_half,none),note([g,1,3],quarter,none)],
+         [note([a,0,3],whole,none)]],_)).
+test(rhythmic_cantus_rejects_changing_cadence_measure, [fail]) :-
+    rhythmic_cantus_input(major,
+        [[note([c,0,4],whole,none)],
+         [note([d,0,4],half,none),note([e,0,4],half,none)],
+         [note([c,0,4],whole,none)]],_).
+test(rhythmic_cantus_allows_consonant_changes) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],half,none)]],
+    P = [[note([e,0,4],half,none),note([f,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_rejects_dissonance_during_change, [fail]) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],half,none)]],
+    P = [[note([e,0,4],whole,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_similar_motion_into_fifth, [fail]) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],half,none)]],
+    P = [[note([e,0,4],half,none),note([a,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_voice_crossing, [fail]) :-
+    C = [[note([c,0,4],half,none),note([f,0,4],half,none)]],
+    P = [[note([e,0,4],whole,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_delayed_octaves_after_changed_bar, [fail]) :-
+    C = [[note([e,0,4],half,none),note([c,0,4],half,none)],
+         [note([b,0,3],whole,none)]],
+    P = [[note([c,0,5],half,none),note([c,0,5],half,start)],
+         [note([c,0,5],half,stop),note([b,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_lower_neighbor_across_barline) :-
+    C = [[note([d,0,4],dotted_half,none),note([c,0,4],eighth,none),
+          note([b,0,3],eighth,none)],[note([c,0,4],whole,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],half,start)],
+         [note([a,0,4],half,stop),note([g,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_neighbor_exports_in_original_rhythm, [nondet]) :-
+    C = [[note([d,0,4],dotted_half,none),note([c,0,4],eighth,none),
+          note([b,0,3],eighth,none)],[note([c,0,4],whole,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],half,start)],
+         [note([a,0,4],half,stop),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_rhythmic_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(measure,[number='1'],Children),Doc),
+         findall(S,(member(element(note,_,N),Children),
+                    member(element(voice,_,['2']),N),member(element(pitch,_,Pitch),N),
+                    member(element(step,_,[S]),Pitch)),['D','C','B']),
+         findall(D,(member(element(note,_,N),Children),
+                    member(element(voice,_,['2']),N),member(element(duration,_,[D]),N)),['6','1','1'])),
+        delete_file(File)).
+test(rhythmic_cantus_neighbor_requires_resolution, [fail]) :-
+    C = [[note([d,0,4],dotted_half,none),note([c,0,4],eighth,none),
+          note([b,0,3],eighth,none)],[note([d,0,4],whole,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],half,start)],
+         [note([a,0,4],half,stop),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_counterpoint_change_during_dissonance, [fail]) :-
+    C = [[note([d,0,4],dotted_half,none),note([c,0,4],eighth,none),
+          note([b,0,3],eighth,none)],[note([c,0,4],whole,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],quarter,none),
+          note([a,0,4],eighth,none),note([c,0,5],eighth,none)],
+         [note([a,0,4],half,none),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_allows_interior_lower_eighth_neighbor) :-
+    C = [[note([d,0,4],half,none),note([c,0,4],eighth,none),
+          note([b,0,3],eighth,none),note([c,0,4],quarter,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+
+test(rhythmic_cantus_ascending_quarter_passing) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([e,0,4],half,none)]],
+    P = [[note([g,0,4],whole,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_descending_quarter_passing) :-
+    C = [[note([e,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([c,0,4],half,none)]],
+    P = [[note([g,0,4],whole,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_upper_quarter_neighbor) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([c,0,4],half,none)]],
+    P = [[note([e,0,4],whole,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_rejects_strong_beat_dissonance, [fail]) :-
+    C = [[note([c,0,4],half,none),note([d,0,4],quarter,none),
+          note([e,0,4],quarter,none)]],
+    P = [[note([g,0,4],whole,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_dissonance_left_by_leap, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([g,0,3],half,none)]],
+    P = [[note([g,0,4],whole,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_may_change_counterpoint_on_resolution) :-
+    C = [[note([d,0,4],quarter,none),note([e,0,4],quarter,none),
+          note([d,0,4],half,none)]],
+    P = [[note([f,0,4],half,none),note([a,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_rejects_reattack_during_dissonance, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([e,0,4],half,none)]],
+    P = [[note([g,0,4],quarter,none),note([g,0,4],quarter,none),
+          note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_rejects_similar_fifth_at_passing_resolution, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),
+          note([e,0,4],half,none)]],
+    P = [[note([g,0,4],half,none),note([b,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+
+test(rhythmic_cantus_passing_allows_stepwise_counterpoint_resolution) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),note([e,0,4],half,none)]],
+    P = [[note([a,0,4],quarter,none),note([g,0,4],eighth,none),
+          note([f,0,4],eighth,none),note([g,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_passing_allows_held_counterpoint_resolution) :-
+    C = [[note([d,0,4],quarter,none),note([e,0,4],quarter,none),note([f,0,4],half,none)]],
+    P = [[note([f,0,4],dotted_quarter,none),note([g,0,4],eighth,none),note([a,0,4],half,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_passing_allows_counterpoint_resolution_before_barline) :-
+    C = [[note([d,0,4],dotted_half,none),note([e,0,4],quarter,none)],
+         [note([f,0,4],whole,none)]],
+    P = [[note([a,0,4],half,none),note([b,0,4],quarter,none),
+          note([a,0,4],eighth,none),note([g,0,4],eighth,none)],
+         [note([a,0,4],whole,none)]],
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_late_neighbor_does_not_allow_counterpoint_resolution, [fail]) :-
+    C = [[note([d,0,4],dotted_half,none),note([e,0,4],quarter,none)],
+         [note([d,0,4],whole,none)]],
+    P = [[note([a,0,4],half,none),note([b,0,4],quarter,none),
+          note([a,0,4],eighth,none),note([b,0,4],eighth,none)],
+         [note([a,0,4],whole,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_passing_rejects_leaping_resolution, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),note([e,0,4],half,none)]],
+    P = [[note([a,0,4],quarter,none),note([g,0,4],eighth,none),
+          note([d,0,5],eighth,none),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_passing_rejects_dissonant_resolution, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),note([e,0,4],half,none)]],
+    P = [[note([a,0,4],quarter,none),note([g,0,4],eighth,none),
+          note([g,1,4],eighth,none),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_neighbor_rejects_counterpoint_resolution_during_note, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),note([c,0,4],half,none)]],
+    P = [[note([a,0,4],quarter,none),note([g,0,4],eighth,none),
+          note([f,0,4],eighth,none),note([e,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+test(rhythmic_cantus_passing_rejects_leaping_entry, [fail]) :-
+    C = [[note([c,0,4],quarter,none),note([d,0,4],quarter,none),note([e,0,4],half,none)]],
+    P = [[note([e,0,4],quarter,none),note([g,0,4],eighth,none),
+          note([f,0,4],eighth,none),note([g,0,4],half,none)]],
+    rhythmic_counterpoint_valid(C,P,above).
+
+test(rhythmic_cantus_generates_moving_and_reattacked_notes, [nondet]) :-
+    C = [[note([c,0,4],whole,none)],
+         [note([b,0,3],dotted_half,none),note([b,0,3],quarter,none)],
+         [note([c,0,4],dotted_half,none),note([b,0,3],quarter,none)],
+         [note([d,0,4],whole,none)],[note([c,0,4],whole,none)],
+         [note([e,0,4],whole,none)],[note([d,0,4],whole,none)],
+         [note([c,0,4],whole,none)]],
+    getrand(State),
+    setup_call_cleanup((set_random(seed(42)),nb_setval(musicomp_rhythmic_cantus,sentinel)),
+        (once(fifth_species_rhythmic_guitar(major,C,above,P)),
+         nb_getval(musicomp_rhythmic_cantus,sentinel)),
+        (setrand(State),nb_delete(musicomp_rhythmic_cantus))),
+    rhythmic_counterpoint_valid(C,P,above),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_rhythmic_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         sub_term(element(dot,_,[]),Doc),
+         sub_term(element(tie,[type=start],_),Doc),
+         sub_term(element(tie,[type=stop],_),Doc)), delete_file(File)).
+
 test(fifth_attacked_opening_generated, [nondet]) :-
     example_cantus(C), getrand(State),
     setup_call_cleanup(set_random(seed(42)),
@@ -783,6 +1346,71 @@ test(fifth_xml_ties_and_rhythms, [nondet]) :-
          sub_term(element(type,_,[half]),DOM),
          sub_term(element(rest,_,[]),DOM)),
         delete_file(File)).
+
+test(rhythmic_cantus_generates_dissonant_passing_note, [nondet]) :-
+    C = [[note([c,0,4],whole,none)],
+         [note([b,0,3],dotted_half,none),note([b,0,3],quarter,none)],
+         [note([c,0,4],whole,none)],
+         [note([d,0,4],quarter,none),note([e,0,4],quarter,none),note([f,0,4],half,none)],
+         [note([c,0,4],whole,none)],[note([e,0,4],whole,none)],
+         [note([d,0,4],whole,none)],[note([c,0,4],whole,none)]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_rhythmic_guitar(major,C,above,P),
+              rhythmic_interior_unison_penalty(C,P,0),
+              nth0(3,C,CantusBar), nth0(3,P,CounterBar),
+              rhythmic_frames(CantusBar,CounterBar,Frames),
+              nth0(2,Frames,frame(CantusNote,CounterNote,_)),
+              CounterNote \== rest, \+ third_consonant(CantusNote,CounterNote))),
+        setrand(State)),
+    once(rhythmic_counterpoint_valid(C,P,above)).
+test(rhythmic_cantus_generates_counterpoint_resolution_during_passing, [nondet]) :-
+    C = [[note([c,0,4],whole,none)],
+         [note([b,0,3],dotted_half,none),note([b,0,3],quarter,none)],
+         [note([c,0,4],whole,none)],
+         [note([d,0,4],quarter,none),note([e,0,4],quarter,none),note([f,0,4],half,none)],
+         [note([c,0,4],whole,none)],[note([e,0,4],whole,none)],
+         [note([d,0,4],whole,none)],[note([c,0,4],whole,none)]],
+    getrand(State),
+    setup_call_cleanup(set_random(seed(42)),
+        once((fifth_species_rhythmic_guitar(major,C,above,P),
+              rhythmic_interior_unison_penalty(C,P,0),
+              nth0(3,P,[note(_,quarter,none),note(A,eighth,none),
+                         note(B,eighth,none),note(_,half,_)]),
+              \+ third_consonant([e,0,4],A), third_consonant([e,0,4],B))),
+        setrand(State)),
+    once(rhythmic_counterpoint_valid(C,P,above)).
+
+test(rhythmic_cantus_generates_held_and_late_resolutions,
+     [forall(member(Kind,[held,late])),nondet]) :-
+    ( Kind = held ->
+        Bar = [note([d,0,4],quarter,none),note([e,0,4],quarter,none),note([f,0,4],half,none)],
+        Next = [c,0,4], Shape = [note(_,dotted_quarter,none),note(_,eighth,none),note(_,half,_)]
+    ; Bar = [note([d,0,4],dotted_half,none),note([e,0,4],quarter,none)],
+      % Resolve the fourth above E upward to a consonant fifth. The former
+      % downward resolution to G left no complete line under the current
+      % suspension, eighth-pair and unique-extrema rules for this cantus.
+      Next = [f,0,4], Shape = [note(_,half,none),note(_,quarter,none),
+                               note([a,0,4],eighth,none),note([b,0,4],eighth,none)] ),
+    C = [[note([c,0,4],whole,none)],
+         [note([b,0,3],dotted_half,none),note([b,0,3],quarter,none)],
+         [note([c,0,4],whole,none)],Bar,[note(Next,whole,none)],
+         [note([e,0,4],whole,none)],[note([d,0,4],whole,none)],
+         [note([c,0,4],whole,none)]],
+    length(P,8), nth0(3,P,Shape),
+    ( Kind = late -> nth0(4,P,[note([a,0,4],_,_)|_]) ; true ),
+    rhythmic_cantus_input(major,C,Anchors),
+    setup_call_cleanup(nb_setval(musicomp_rhythmic_cantus,C),
+        once((fifth_species_base(major,Anchors,above,P),
+              rhythmic_counterpoint_valid(C,P,above),rhythmic_interior_unison_penalty(C,P,0))),
+        nb_delete(musicomp_rhythmic_cantus)),
+    tmp_file_stream(text,File,Stream), close(Stream),
+    setup_call_cleanup(true,
+        (write_fifth_species_rhythmic_xml(C,P,above,File,guitar),
+         load_structure(File,Doc,[dialect(xml),space(remove)]),
+         ( Kind = held -> sub_term(element(note,_,Content),Doc),
+                          member(element(type,_,[quarter]),Content), member(element(dot,_,[]),Content)
+         ; true )), delete_file(File)).
 test(fifth_xml_rejects_broken_tie, [fail]) :-
     C = [[c,0,4],[d,0,4],[c,0,4]],
     P = [[rest(half),note([c,0,5],half,start)],
@@ -921,11 +1549,48 @@ test(fourth_relaxed_cadence_available, [nondet]) :-
     append(_, [Strong,Weak,Final], Attacks),
     second_cadence([d,0,4],[c,0,4],Weak,Final,[c,0,4]).
 test(fourth_original_example_solutions_avoid_delayed_parallels) :-
-    example_cantus(C), findall(P,fourth_species(major,C,above,P),Ps),
-    Ps = [_|_],
-    forall((member(P,Ps), nth0(I,C,Previous), J is I+1, nth0(J,C,Current),
-            nth0(J,P,[tie(Held),Resolution])),
-           fourth_no_delayed_perfect(Previous,Current,Held,Resolution)).
+    example_cantus(C),getrand(Random),
+    setup_call_cleanup(set_random(seed(1)),
+        (findall(P,fourth_species(major,C,above,P),Ps),Ps = [_|_],
+         forall((member(P,Ps), nth0(I,C,Previous), J is I+1, nth0(J,C,Current),
+                 nth0(J,P,[tie(Held),Resolution])),
+                fourth_no_delayed_perfect(Previous,Current,Held,Resolution))),
+        setrand(Random)).
+
+% Collect without findall/3 to detect answers lost during bounded backtracking.
+fourth_independent_collection(C, Solutions) :-
+    setup_call_cleanup(nb_setval(musicomp_test_fourth_pool, []),
+        ((fourth_species(major, C, above, P),
+          nb_getval(musicomp_test_fourth_pool, Old),
+          nb_setval(musicomp_test_fourth_pool, [P|Old]), fail ; true),
+         nb_getval(musicomp_test_fourth_pool, Reversed), reverse(Reversed, Solutions)),
+        nb_delete(musicomp_test_fourth_pool)).
+
+test(fourth_findall_preserves_bounded_search_answers) :-
+    example_cantus(C), getrand(Random),
+    setup_call_cleanup(true,
+        forall(member(Seed, [1,6,9,14,20]),
+            (set_random(seed(Seed)), fourth_independent_collection(C, Expected),
+             getrand(ExpectedRandom),
+             set_random(seed(Seed)), findall(P, fourth_species(major,C,above,P), Actual),
+             getrand(ActualRandom),
+             assertion(Expected = [_|_]), assertion(Actual == Expected),
+             assertion(ActualRandom == ExpectedRandom),
+             sort(Actual, Unique), length(Actual, Count), length(Unique, Count),
+             forall(member(Line, Actual),
+                    (once(fourth_species_base(major,C,above,Line)),
+                     maplist(parallel_fourth_notes, Line, Measures),
+                     imperfect_parallel_penalty(C, Measures, OldPenalty),
+                     voice_preference_penalty(parallel_imperfects,C,fourth,Line,Penalty),
+                     assertion(Penalty =:= OldPenalty))))),
+        setrand(Random)).
+
+test(fourth_measure_note_collection_matches_original) :-
+    forall(member(Bar, [[], [rest,[c,0,4]], [tie([d,0,4]),[e,0,4]],
+                        [unknown,tie([g,0,4]),rest]]),
+        (findall(Note, (member(Item,Bar),
+                        (Item = tie(Note) ; Item = [_,_,_], Note = Item)), Expected),
+         fourth_measure_notes(Bar, Actual), assertion(Actual == Expected))).
 test(fourth_untied_cadence_midi_timing, [nondet]) :-
     C = [[c,0,4],[d,0,4],[c,0,4]],
     P = [[rest,[c,0,5]],[[g,0,4],[b,0,4]],[[c,0,5]]],

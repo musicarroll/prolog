@@ -28,7 +28,8 @@ diminution(Scale, Root, Phrase, Mode, Measures) :-
     ),
     diminution_extreme_measures(Values, Measures, Min, Max),
     diminution_attacks(Measures, SoundingAttacks),
-    last_preceded_by_second(SoundingAttacks).
+    last_preceded_by_second(SoundingAttacks),
+    check_scale_direction(Scale,Root,SoundingAttacks).
 
 diminution_in_scale(Root, Scale, Note) :- in_scale(Note, Root, Scale).
 

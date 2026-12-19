@@ -3,6 +3,7 @@
         write_musicxml/2,
         write_counterpoint_xml/4,
         write_counterpoint_xml/5,
+        write_event_counterpoint_xml/4,
         write_second_species_xml/5,
         write_second_species_xml/6,
         write_third_species_xml/5,
@@ -20,6 +21,10 @@
         write_diminution_xml/4,
         write_diminution_solutions_xml/3,
         write_diminution_solutions_xml/4,
+        write_triple_musicxml/3,
+        write_triple_solutions_xml/5,
+        write_triple_counterpoint_pairs_xml/3,
+        write_triple_labeled_lines_xml/3,
         gen_filename/4
     ]).
 
@@ -280,6 +285,73 @@ write_counterpoint_attributes(Stream, Layout, Divisions) :-
         format(Stream, '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>', [])
     ; write_single_clef(Stream, Layout) ),
     format(Stream, '</attributes>~n', []).
+
+% Export two independently rhythmic voices. Each measure totals a whole note.
+% Ties join adjacent fragments of the same written pitch.
+write_event_counterpoint_xml(Upper, Lower, Filename, Layout) :-
+    memberchk(Layout,[piano,single,guitar]),
+    is_list(Upper), Upper = [_|_], is_list(Lower), same_length(Upper,Lower),
+    maplist(valid_event_measure,Upper), maplist(valid_event_measure,Lower),
+    valid_event_ties(Upper), valid_event_ties(Lower),
+    prepare_layout_notes(Layout,Upper,WrittenUpper),
+    prepare_layout_notes(Layout,Lower,WrittenLower),
+    setup_call_cleanup(open(Filename,write,Stream,[encoding(utf8)]),
+        once(write_event_score(Stream,WrittenUpper,WrittenLower,Layout)), close(Stream)).
+
+valid_event_measure(Measure) :-
+    is_list(Measure), Measure = [_|_], maplist(event_units,Measure,Units),
+    sum_list(Units,8).
+event_units(note(Pitch,Type,Tie), Units) :-
+    valid_xml_note(Pitch), memberchk(Tie,[none,start,stop]), event_duration(Type,Units,_).
+event_units(rest(Type), Units) :- event_duration(Type,Units,_).
+event_duration(eighth,1,eighth).
+event_duration(quarter,2,quarter).
+event_duration(dotted_quarter,3,quarter).
+event_duration(half,4,half).
+event_duration(dotted_half,6,half).
+event_duration(whole,8,whole).
+
+valid_event_ties(Measures) :- append(Measures,Events), valid_event_tie_sequence(Events).
+valid_event_tie_sequence([]).
+valid_event_tie_sequence([note(Pitch,_,start),note(Next,_,stop)|Rest]) :-
+    Pitch == Next, valid_event_tie_sequence(Rest).
+valid_event_tie_sequence([note(_,_,none)|Rest]) :- valid_event_tie_sequence(Rest).
+valid_event_tie_sequence([rest(_)|Rest]) :- valid_event_tie_sequence(Rest).
+
+write_event_score(Stream, Upper, Lower, Layout) :-
+    xml_header(Stream),
+    layout_part_name(Layout,PartName),
+    format(Stream, '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>~w</part-name></score-part></part-list><part id="P1">~n', [PartName]),
+    write_event_measures(Stream,Upper,Lower,Layout,1),
+    format(Stream, '</part></score-partwise>~n', []).
+write_event_measures(_, [], [], _, _).
+write_event_measures(Stream, [Upper|Us], [Lower|Ls], Layout, Number) :-
+    format(Stream, '<measure number="~d">~n', [Number]),
+    ( Number =:= 1 -> write_counterpoint_attributes(Stream,Layout,2) ; true ),
+    ( Layout = piano -> LowerStaff = 2 ; LowerStaff = 1 ),
+    maplist(write_event_note(Stream,1,1),Upper),
+    format(Stream, '<backup><duration>8</duration></backup>~n', []),
+    maplist(write_event_note(Stream,2,LowerStaff),Lower),
+    format(Stream, '</measure>~n', []), Next is Number+1,
+    write_event_measures(Stream,Us,Ls,Layout,Next).
+
+write_event_note(Stream,Voice,Staff,note([Name,Acc,Oct],Type,Tie)) :-
+    event_duration(Type,Duration,WrittenType), upcase_atom(Name,Step),
+    format(Stream, '<note><pitch><step>~w</step>', [Step]),
+    ( Acc =:= 0 -> true ; format(Stream, '<alter>~d</alter>', [Acc]) ),
+    format(Stream, '<octave>~d</octave></pitch><duration>~d</duration>', [Oct,Duration]),
+    ( Tie = none -> true ; format(Stream, '<tie type="~w"/>', [Tie]) ),
+    format(Stream, '<voice>~d</voice><type>~w</type>', [Voice,WrittenType]),
+    ( memberchk(Type,[dotted_half,dotted_quarter]) -> format(Stream, '<dot/>', []) ; true ),
+    format(Stream, '<staff>~d</staff>', [Staff]),
+    ( Tie = none -> true ; format(Stream, '<notations><tied type="~w"/></notations>', [Tie]) ),
+    format(Stream, '</note>~n', []).
+write_event_note(Stream,Voice,Staff,rest(Type)) :-
+    event_duration(Type,Duration,WrittenType),
+    format(Stream, '<note><rest/><duration>~d</duration><voice>~d</voice><type>~w</type>',
+           [Duration,Voice,WrittenType]),
+    ( memberchk(Type,[dotted_half,dotted_quarter]) -> format(Stream, '<dot/>', []) ; true ),
+    format(Stream, '<staff>~d</staff></note>~n', [Staff]).
 
 write_rhythmic_voice([], _, _, _, _).
 write_rhythmic_voice([[Name,Acc,Oct]|Notes], Type, Voice, Staff, Stream) :-
@@ -765,3 +837,180 @@ remove_section_breaks(element(measure,A,Content), element(measure,A,Clean)) :-
     exclude(is_section_system_break, Content, Clean).
 is_section_system_break(element(print,Attributes,_)) :-
     memberchk('new-system'=yes, Attributes).
+
+% 3/4 score: one or two voices, six divisions per quarter. A triplet is
+% represented by three adjacent triplet_eighth events wholly within one beat.
+write_triple_musicxml(Voices,Filename,Layout) :-
+    memberchk(Layout,[single,guitar,piano]),
+    ( Voices=[V1] -> true ; Voices=[V1,V2], same_length(V1,V2) ),
+    is_list(V1), V1=[_|_], maplist(triple_xml_voice,Voices),
+    prepare_layout_notes(Layout,Voices,Written),
+    setup_call_cleanup(open(Filename,write,Stream,[encoding(utf8)]),
+        once(write_triple_score(Stream,Written,Layout)),close(Stream)).
+triple_xml_voice(Voice) :- is_list(Voice), maplist(triple_xml_bar,Voice), valid_event_ties(Voice).
+triple_xml_bar(Bar) :- is_list(Bar), Bar=[_|_], triple_xml_events(Bar,0,18).
+triple_xml_events([],N,N).
+triple_xml_events([note(A,triplet_eighth,none),note(B,triplet_eighth,none),note(C,triplet_eighth,none)|Rest],N,End) :-
+    0 is N mod 6, maplist(valid_xml_note,[A,B,C]), N1 is N+6, N1=<18,
+    triple_xml_events(Rest,N1,End).
+triple_xml_events([note(Pitch,Duration,Tie)|Rest],N,End) :-
+    valid_xml_note(Pitch), memberchk(Tie,[none,start,stop]), triple_xml_duration(Duration,Units,_,_),
+    N1 is N+Units, N1=<18, triple_xml_events(Rest,N1,End).
+triple_xml_duration(dotted_half,18,half,true).
+triple_xml_duration(half,12,half,false).
+triple_xml_duration(dotted_quarter,9,quarter,true).
+triple_xml_duration(quarter,6,quarter,false).
+triple_xml_duration(eighth,3,eighth,false).
+
+write_triple_score(Stream,Voices,Layout) :-
+    xml_header(Stream), layout_part_name(Layout,Name),
+    format(Stream,'<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>~w</part-name></score-part></part-list><part id="P1">~n',[Name]),
+    write_triple_bars(Stream,Voices,Layout,1), format(Stream,'</part></score-partwise>~n',[]).
+write_triple_bars(_, [ [] ], _, _).
+write_triple_bars(_, [ [],[] ], _, _).
+write_triple_bars(Stream,Voices,Layout,Number) :-
+    maplist(triple_pop_bar,Voices,Bars,Tails),
+    format(Stream,'<measure number="~d">~n',[Number]),
+    ( Number=:=1 -> write_triple_attributes(Stream,Layout) ; true ),
+    write_triple_voices(Stream,Bars,Layout),
+    format(Stream,'</measure>~n',[]), Next is Number+1,
+    write_triple_bars(Stream,Tails,Layout,Next).
+triple_pop_bar([Bar|Bars],Bar,Bars).
+write_triple_attributes(Stream,Layout) :-
+    format(Stream,'<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time>',[]),
+    ( Layout=piano ->
+        format(Stream,'<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>',[])
+    ; write_single_clef(Stream,Layout) ), format(Stream,'</attributes>~n',[]).
+write_triple_voices(Stream,[Upper|Rest],Layout) :-
+    write_triple_notes(Stream,Upper,1,1),
+    ( Rest=[Lower] ->
+        format(Stream,'<backup><duration>18</duration></backup>~n',[]),
+        ( Layout=piano -> Staff=2 ; Staff=1 ), write_triple_notes(Stream,Lower,2,Staff)
+    ; true ).
+write_triple_notes(_,[],_,_).
+write_triple_notes(Stream,[note(A,triplet_eighth,none),note(B,triplet_eighth,none),note(C,triplet_eighth,none)|Rest],Voice,Staff) :- !,
+    write_triple_note(Stream,A,2,eighth,false,Voice,Staff,start,none),
+    write_triple_note(Stream,B,2,eighth,false,Voice,Staff,inside,none),
+    write_triple_note(Stream,C,2,eighth,false,Voice,Staff,stop,none),
+    write_triple_notes(Stream,Rest,Voice,Staff).
+write_triple_notes(Stream,[note(P,Type,Tie)|Rest],Voice,Staff) :-
+    triple_xml_duration(Type,Duration,Written,Dot),
+    write_triple_note(Stream,P,Duration,Written,Dot,Voice,Staff,no,Tie),
+    write_triple_notes(Stream,Rest,Voice,Staff).
+write_triple_note(Stream,[Name,Acc,Oct],Duration,Type,Dot,Voice,Staff,Tuplet,Tie) :-
+    upcase_atom(Name,Step), format(Stream,'<note><pitch><step>~w</step>',[Step]),
+    ( Acc=:=0 -> true ; format(Stream,'<alter>~d</alter>',[Acc]) ),
+    format(Stream,'<octave>~d</octave></pitch><duration>~d</duration>',[Oct,Duration]),
+    ( Tie=none -> true ; format(Stream,'<tie type="~w"/>',[Tie]) ),
+    format(Stream,'<voice>~d</voice><type>~w</type>',[Voice,Type]),
+    ( Dot=true -> format(Stream,'<dot/>',[]) ; true ),
+    ( Tuplet\=no -> format(Stream,'<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>',[]) ; true ),
+    format(Stream,'<staff>~d</staff>',[Staff]),
+    ( memberchk(Tuplet,[start,stop]) -> format(Stream,'<notations><tuplet type="~w"/></notations>',[Tuplet])
+    ; Tie \= none -> format(Stream,'<notations><tied type="~w"/></notations>',[Tie])
+    ; true ),
+    format(Stream,'</note>~n',[]).
+
+% Label each solution and bracket it with an independent, twice-played repeat.
+% The adjacent backward and forward repeats form the shared section boundary.
+write_triple_solutions_xml(Cantus,Solutions,Position,Filename,Layout) :-
+    memberchk(Position,[above,below]), memberchk(Layout,[piano,single,guitar]),
+    is_list(Cantus), Cantus=[_|_], maplist(valid_xml_note,Cantus),
+    maplist(triple_solution_cantus_bar,Cantus,CantusBars),
+    is_list(Solutions), Solutions=[_|_],
+    maplist(same_length(Cantus),Solutions), maplist(triple_xml_voice,Solutions),
+    prepare_layout_notes(Layout,CantusBars,WrittenCantus),
+    prepare_layout_notes(Layout,Solutions,WrittenSolutions),
+    setup_call_cleanup(open(Filename,write,Stream,[encoding(utf8)]),
+        once(write_triple_solutions_score(Stream,WrittenCantus,WrittenSolutions,Position,Layout)),
+        close(Stream)).
+triple_solution_cantus_bar(Note,[note(Note,dotted_half,none)]).
+write_triple_solutions_score(Stream,Cantus,Solutions,Position,Layout) :-
+    xml_header(Stream), layout_part_name(Layout,Name),
+    format(Stream,'<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>~w</part-name></score-part></part-list><part id="P1">~n',[Name]),
+    write_triple_sections(Stream,Cantus,Solutions,Position,Layout,1,1),
+    format(Stream,'</part></score-partwise>~n',[]).
+write_triple_sections(_,_,[],_,_,_,_).
+write_triple_sections(Stream,Cantus,[Counterpoint|Rest],Position,Layout,Section,Number) :-
+    ( Position=above -> Upper=Counterpoint, Lower=Cantus ; Upper=Cantus, Lower=Counterpoint ),
+    write_triple_section_bars(Stream,Upper,Lower,Layout,Section,1,Number,NextNumber),
+    NextSection is Section+1,
+    write_triple_sections(Stream,Cantus,Rest,Position,Layout,NextSection,NextNumber).
+write_triple_section_bars(_,[],[],_,_,_,Number,Number).
+write_triple_section_bars(Stream,[Upper|Us],[Lower|Ls],Layout,Section,Local,Number,Final) :-
+    format(Stream,'<measure number="~d">~n',[Number]),
+    ( Number=:=1 -> write_triple_attributes(Stream,Layout) ; true ),
+    ( Local=:=1 ->
+        format(Stream,'<barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>~n',[]),
+        ( Section=label(Label) -> SafeLabel=Label
+        ; format(string(SafeLabel),'Solution ~d',[Section]) ),
+        format(Stream,'<direction placement="above"><direction-type><words>~s</words></direction-type><staff>1</staff></direction>~n',[SafeLabel])
+    ; true ),
+    write_triple_voices(Stream,[Upper,Lower],Layout),
+    ( Us=[] ->
+        format(Stream,'<barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward" times="2"/></barline>~n',[])
+    ; true ),
+    format(Stream,'</measure>~n',[]), Next is Number+1, NextLocal is Local+1,
+    write_triple_section_bars(Stream,Us,Ls,Layout,Section,NextLocal,Next,Final).
+
+% Each section may have its own cantus and voice position.
+write_triple_counterpoint_pairs_xml(Pairs,Filename,Layout) :-
+    memberchk(Layout,[piano,single,guitar]), is_list(Pairs), Pairs=[_|_],
+    maplist(triple_counterpoint_pair(Layout),Pairs,Written),
+    setup_call_cleanup(open(Filename,write,Stream,[encoding(utf8)]),
+        once(write_triple_counterpoint_pairs_score(Stream,Written,Layout)),close(Stream)).
+triple_counterpoint_pair(Layout,pair(Label,Cantus,Counterpoint,Position),
+                        section(SafeLabel,Upper,Lower)) :-
+    memberchk(Position,[above,below]), xml_escape(Label,SafeLabel),
+    is_list(Cantus), Cantus=[_|_], maplist(valid_xml_note,Cantus),
+    maplist(triple_solution_cantus_bar,Cantus,CantusBars),
+    same_length(Cantus,Counterpoint), triple_xml_voice(Counterpoint),
+    prepare_layout_notes(Layout,CantusBars,WrittenCantus),
+    prepare_layout_notes(Layout,Counterpoint,WrittenCounterpoint),
+    ( Position=above -> Upper=WrittenCounterpoint, Lower=WrittenCantus
+    ; Upper=WrittenCantus, Lower=WrittenCounterpoint ).
+write_triple_counterpoint_pairs_score(Stream,Sections,Layout) :-
+    xml_header(Stream), layout_part_name(Layout,Name),
+    format(Stream,'<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>~w</part-name></score-part></part-list><part id="P1">~n',[Name]),
+    write_triple_counterpoint_pair_sections(Stream,Sections,Layout,1),
+    format(Stream,'</part></score-partwise>~n',[]).
+write_triple_counterpoint_pair_sections(_,[],_,_).
+write_triple_counterpoint_pair_sections(Stream,[section(Label,Upper,Lower)|Rest],Layout,Number) :-
+    write_triple_section_bars(Stream,Upper,Lower,Layout,label(Label),1,Number,Next),
+    write_triple_counterpoint_pair_sections(Stream,Rest,Layout,Next).
+
+% Write independently labeled monophonic isometric lines as repeated 3/4 sections.
+% Labels are arbitrary text; each supplied line contains plain pitch triples.
+write_triple_labeled_lines_xml(LabeledLines,Filename,Layout) :-
+    memberchk(Layout,[single,guitar,piano]),
+    is_list(LabeledLines), LabeledLines=[_|_],
+    maplist(triple_labeled_line,LabeledLines,Labels,Lines),
+    prepare_layout_notes(Layout,Lines,WrittenLines),
+    setup_call_cleanup(open(Filename,write,Stream,[encoding(utf8)]),
+        once(write_triple_labeled_score(Stream,Labels,WrittenLines,Layout)),close(Stream)).
+triple_labeled_line(line(Label,Pitches),SafeLabel,Bars) :-
+    xml_escape(Label,SafeLabel), is_list(Pitches), Pitches=[_|_],
+    maplist(valid_xml_note,Pitches), maplist(triple_solution_cantus_bar,Pitches,Bars).
+write_triple_labeled_score(Stream,Labels,Lines,Layout) :-
+    xml_header(Stream), layout_part_name(Layout,Name),
+    format(Stream,'<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>~w</part-name></score-part></part-list><part id="P1">~n',[Name]),
+    write_triple_labeled_sections(Stream,Labels,Lines,Layout,1),
+    format(Stream,'</part></score-partwise>~n',[]).
+write_triple_labeled_sections(_,[],[],_,_).
+write_triple_labeled_sections(Stream,[Label|Labels],[Line|Lines],Layout,Number) :-
+    write_triple_labeled_bars(Stream,Line,Layout,Label,1,Number,Next),
+    write_triple_labeled_sections(Stream,Labels,Lines,Layout,Next).
+write_triple_labeled_bars(_,[],_,_,_,Number,Number).
+write_triple_labeled_bars(Stream,[Bar|Bars],Layout,Label,Local,Number,Final) :-
+    format(Stream,'<measure number="~d">~n',[Number]),
+    ( Number=:=1 -> write_triple_attributes(Stream,Layout) ; true ),
+    ( Local=:=1 ->
+        format(Stream,'<barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>~n',[]),
+        format(Stream,'<direction placement="above"><direction-type><words>~s</words></direction-type><staff>1</staff></direction>~n',[Label])
+    ; true ),
+    write_triple_voices(Stream,[Bar],Layout),
+    ( Bars=[] ->
+        format(Stream,'<barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward" times="2"/></barline>~n',[])
+    ; true ),
+    format(Stream,'</measure>~n',[]), Next is Number+1, NextLocal is Local+1,
+    write_triple_labeled_bars(Stream,Bars,Layout,Label,NextLocal,Next,Final).

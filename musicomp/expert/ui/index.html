@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Musicomp · First species</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top"><div><span class="brand">MUSICOMP</span><span class="divider"></span><span class="subbrand">FIRST SPECIES</span></div><span class="local">LOCAL WORKSPACE</span></header>
+<main class="layout">
+  <aside class="panel inputs">
+    <div class="section-tag">01 / MATERIAL</div>
+    <h1>Build a passage<span class="period">.</span></h1>
+    <p class="intro">Explore a cantus and its counterpoint, one measure at a time. <a href="/second">Second species</a> · <a href="/third">Third species</a> · <a href="/fourth">Fourth species</a> · <a href="/fifth">Fifth species</a>.</p>
+    <label for="cantus">Cantus <span>one note per measure</span></label>
+    <textarea id="cantus" rows="3" spellcheck="false">C4 B3 C4 D4 C4 E4 D4 C4</textarea>
+    <p class="hint">Use written pitches, for example C4, F#4, or Bb3.</p>
+    <div class="two-col">
+      <div><label for="scale">Scale</label><select id="scale"><option value="major">Major</option><option value="minor">Natural minor</option><option value="harmonic_minor">Harmonic minor</option><option value="melodic_minor">Melodic minor</option></select></div>
+      <div><label for="position">Counterpoint</label><select id="position"><option value="above">Above</option><option value="below">Below</option></select></div>
+    </div>
+    <label for="counterpoint">Counterpoint <span>optional for generation</span></label>
+    <textarea id="counterpoint" rows="3" spellcheck="false">C5 D5 A4 B4 A4 G4 B4 C5</textarea>
+    <label for="import-file">Import MusicXML <span>first-species subset</span></label>
+    <input id="import-file" type="file" accept=".xml,.musicxml,.mxl">
+    <button class="button secondary full" id="import-score">Import score <span>↗</span></button>
+    <p class="hint">One part, voices 1 and 2, one untied whole note each per 4/4 measure. Set counterpoint position above before importing, or select below for voice 2.</p>
+    <p class="hint" id="import-details" hidden></p>
+    <button class="button secondary full" id="analyze">Analyze passage <span>↗</span></button>
+    <div class="section-line"></div>
+    <div class="section-tag">02 / GENERATE</div>
+    <div class="two-col"><div><label for="limit">Alternatives</label><input id="limit" type="number" min="1" max="8" value="4"></div><div><label for="seed">Seed</label><input id="seed" type="number" min="0" max="1000000" value="42"></div></div>
+    <div class="two-col"><div><label for="contrary">Contrary weight</label><input id="contrary" type="number" min="0" max="20" step="0.5" value="1"></div><div><label for="parallel">Parallel imperfect weight</label><input id="parallel" type="number" min="0" max="20" step="0.5" value="10"></div></div>
+    <button class="button primary full" id="generate">Generate alternatives <span>→</span></button>
+    <button class="button secondary full" id="complete">Complete open notes <span>→</span></button>
+    <p class="hint">Uncheck notes in either voice to open them for completion. Generated pitches use canonical sharps; locked pitches keep their exact spelling.</p>
+    <label><input id="allow-exceptions" type="checkbox"> Allow documented voice-crossing exceptions</label>
+    <p class="hint">Each permission applies to its recorded crossing and exact related overlaps. All findings remain visible.</p>
+    <p class="hint">Long runs of parallel thirds, sixths or tenths reduce the ranking; they are still allowed. Search is bounded, and weights rank only the solutions found.</p>
+  </aside>
+  <section class="workspace">
+    <div class="workspace-head"><div><div class="section-tag">THE WORKSPACE</div><h2>First-species counterpoint</h2></div><div class="head-actions"><button class="button secondary" id="play" aria-pressed="false">▶ &nbsp; Play</button><button class="button ghost" id="export">↓ &nbsp; Export MusicXML</button></div></div>
+    <div class="message" id="status" role="status" aria-live="polite">Ready to analyze or generate.</div>
+    <div class="paper"><div class="paper-head"><div><div class="section-tag">PASSAGE / PIANO</div><h3>Measure by measure</h3></div><span class="paper-note">Whole notes · 2 voices</span></div><div class="table-scroll"><table id="passage"><caption class="sr-only">Cantus and counterpoint by measure</caption><tbody></tbody></table></div><div class="lock-actions"><button class="button ghost" id="keep-all">Keep all notes</button><button class="button ghost" id="open-all">Open all notes</button></div><p class="paper-foot">Checked notes in both voices are kept when completing open notes. Play uses simple synthesized tones. Export the score to open standard notation in MuseScore.</p></div>
+    <div class="grid">
+      <section class="card"><div class="section-tag">03 / ALTERNATIVES</div><h3>Compare solutions</h3><p class="muted">Select a result to inspect its notes and findings.</p><div id="alternatives" class="empty">Generated solutions will appear here.</div><div id="search-provenance" class="provenance" hidden><div class="section-tag">RECORDED SEARCH</div><p id="provenance-text"></p><p class="hint">Search history is separate from the ranking score and rule findings.</p></div></section>
+      <section class="card"><div class="section-tag">04 / EXPERIMENT</div><h3>Try a different note</h3><p class="muted">Evaluate a replacement in the full passage.</p><div class="two-col"><div><label for="measure">Measure</label><input id="measure" type="number" min="1" value="2"></div><div><label for="replacement">New pitch</label><input id="replacement" value="A4" autocomplete="off"></div></div><div class="row"><button id="try-note" class="button secondary">Evaluate change</button><button id="apply-note" class="button ghost" hidden>Apply change</button></div></section>
+    </div>
+    <section class="card"><div class="section-tag">DOCUMENTED EXCEPTIONS</div><h3>Record a voice crossing</h3><p class="muted">Record an existing finding with your reason. This does not change the finding or permit generation unless you opt in above.</p><div class="two-col"><div><label for="exception-measure">Crossing measure</label><input id="exception-measure" type="number" min="1" value="1"></div><div><label for="exception-reason">Reason</label><input id="exception-reason" maxlength="500" placeholder="Musical reason"></div></div><div class="row"><button id="annotate-crossing" class="button secondary">Record exception</button><button id="export-exceptions" class="button ghost">Save records as JSON</button></div><label for="exception-file">Restore records <span>Musicomp JSON</span></label><input id="exception-file" type="file" accept=".json,application/json"><button id="import-exceptions" class="button ghost">Restore records</button><div id="exception-list" class="empty">No exceptions recorded.</div></section>
+    <section class="card findings-card"><div class="findings-head"><div><div class="section-tag">05 / EXPLANATIONS</div><h3>What the rules found</h3></div><span class="badge">PARTIAL ANALYSIS</span></div><p class="muted">Findings describe the passage, not the generator’s search decisions. A clean report is not a complete validity check.</p><div id="findings" class="empty">Analyze a passage to see its findings.</div></section>
+  </section>
+</main>
+<footer>Musicomp &nbsp; / &nbsp; A local counterpoint experiment</footer>
+</body></html>

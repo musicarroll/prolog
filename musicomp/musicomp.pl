@@ -1,6 +1,8 @@
 :- use_module(library(solution_sequences)).
 :- use_module(library(random)).
 :- use_module(library(error)).
+:- use_module(library(lists)).
+:- use_module(library(apply)).
 :- use_module(musicxml).
 :- use_module(musicomp_help).
 :- use_module(florid_rules).
@@ -291,6 +293,9 @@ interval_name(22, 'augmented thirteenth'). % octave (12) + minor seventh (10) au
 % Add further modes here and specify their leading-tone policy below.
 scale_degrees(major, [0,2,4,5,7,9,11]).
 scale_degrees(minor, [0,2,3,5,7,8,10]).
+scale_degrees(harmonic_minor, [0,2,3,5,7,8,11]).
+% Candidate pitch classes for both directions of classical melodic minor.
+scale_degrees(melodic_minor, [0,2,3,5,7,8,9,10,11]).
 scale_degrees(dorian, [0,2,3,5,7,9,10]).
 
 % in_scale(+Note, +Root, +ScaleType)
@@ -353,6 +358,68 @@ phrase_notes([N|Ns], Root, ScaleType) :-
     distinct(N, (candidate_note(Root, ScaleType, Temp),
                  canonical_note(Temp, N))),
     phrase_notes(Ns, Root, ScaleType).
+
+% Spell isometric scale degrees relative to the tonic when a single accidental
+% suffices. This keeps, for example, C--A-flat a minor sixth rather than
+% writing the same pitches as the augmented fifth C--G-sharp. Fall back to
+% the existing canonical spelling for degrees requiring double accidentals.
+isometric_scale_spelling(Root,Scale,Note,Spelled) :-
+    Root=[RootName,_,RootOct], note_value(Root,RootValue), note_value(Note,Value),
+    scale_degrees(Scale,Degrees), Offset is (Value-RootValue) mod 12,
+    scale_spelling_degree(Scale,Degrees,Offset,Degree), once(nth0(RootIndex,[c,d,e,f,g,a,b],RootName)),
+    OctaveShift is (Value-RootValue) div 12,
+    StaffPosition is 7*(RootOct+OctaveShift)+RootIndex+Degree,
+    Octave is StaffPosition div 7, LetterIndex is StaffPosition mod 7,
+    nth0(LetterIndex,[c,d,e,f,g,a,b],Letter), natural_value(Letter,Natural),
+    Accidental is Value-(12*Octave+Natural),
+    ( memberchk(Accidental,[-1,0,1]), between(0,8,Octave) ->
+        Spelled=[Letter,Accidental,Octave]
+    ; canonical_note(Note,Spelled) ).
+
+% Both forms of the sixth and seventh use the same diatonic letter.
+scale_spelling_degree(melodic_minor,_,Offset,Degree) :- !,
+    nth0(Degree,[[0],[2],[3],[5],[7],[8,9],[10,11]],Offsets),
+    memberchk(Offset,Offsets).
+scale_spelling_degree(_,Degrees,Offset,Degree) :- once(nth0(Degree,Degrees,Offset)).
+
+% Direction is determined by the approach to a note; a turning note keeps
+% the form used to approach it. Repeated notes retain their previous form.
+check_scale_direction(melodic_minor,Root,Notes) :- !,
+    note_value(Root,RootValue), melodic_minor_direction(Notes,RootValue).
+check_scale_direction(_,_,_).
+melodic_minor_direction([], _).
+melodic_minor_direction([_], _).
+melodic_minor_direction([A,B|Rest],RootValue) :-
+    note_value(A,AV), note_value(B,BV), Degree is (BV-RootValue) mod 12,
+    ( BV>AV -> \+ memberchk(Degree,[8,10])
+    ; BV<AV -> \+ memberchk(Degree,[9,11])
+    ; true ),
+    melodic_minor_direction([B|Rest],RootValue).
+
+isometric_phrase_notes(Notes,Root,Scale) :-
+    isometric_phrase_notes_bounded(Notes,Root,Scale,9,96).
+isometric_phrase_notes_bounded([],_,_,_,_).
+isometric_phrase_notes_bounded([N|Ns],Root,Scale,Low,High) :-
+    distinct(N,(candidate_note(Root,Scale,Temp),
+                isometric_note_within(Low,High,Temp),
+                isometric_scale_spelling(Root,Scale,Temp,N))),
+    isometric_phrase_notes_bounded(Ns,Root,Scale,Low,High).
+
+% Reject directionally invalid melodic-minor candidates before extending the
+% remainder of a phrase; other scales retain their existing search order.
+isometric_notes_directional(Notes,Root,melodic_minor,Low,High,Previous) :- !,
+    isometric_melodic_notes(Notes,Root,Low,High,[Previous]).
+isometric_notes_directional(Notes,Root,Scale,Low,High,_) :-
+    isometric_phrase_notes_bounded(Notes,Root,Scale,Low,High).
+isometric_melodic_notes([],_,_,_,_).
+isometric_melodic_notes([N|Ns],Root,Low,High,Prefix) :-
+    isometric_phrase_notes_bounded([N],Root,melodic_minor,Low,High),
+    append(Prefix,[N],NextPrefix),
+    isometric_extreme_prefix(NextPrefix,Root,melodic_minor),
+    isometric_melodic_notes(Ns,Root,Low,High,NextPrefix).
+
+isometric_note_within(Low,High,Note) :-
+    note_value(Note,Value), Value>=Low, Value=<High.
 
 % phrase_length(-Phrase)
 % Nondeterministically chooses a phrase (list) length between 8 and 12.
@@ -451,6 +518,39 @@ check_sixths([A,B|Rest]) :-
     ),
     check_sixths([B|Rest]).
 
+% Isometric intervals are classified from their written letter names as well
+% as their sounding pitches. This rejects altered interval qualities even
+% when they sound like an otherwise permitted interval.
+check_isometric_interval_quality([]).
+check_isometric_interval_quality([_]).
+check_isometric_interval_quality([A,B|Rest]) :-
+    isometric_notated_interval(A,B,Steps,Semitones,Direction),
+    Octaves is Steps div 7, Simple is Steps mod 7,
+    isometric_major_or_perfect(Simple,ExpectedSimple),
+    Expected is ExpectedSimple+12*Octaves, Difference is Semitones-Expected,
+    ( memberchk(Simple,[0,3,4]) -> Difference=:=0
+    ; memberchk(Difference,[-1,0]) ),
+    Simple =\= 6,
+    ( Simple=:=5 -> Direction>0, Semitones=:=8+12*Octaves ; true ),
+    check_isometric_interval_quality([B|Rest]).
+
+isometric_notated_interval([NameA,AccA,OctA],[NameB,AccB,OctB],Steps,Semitones,Direction) :-
+    once(nth0(IndexA,[c,d,e,f,g,a,b],NameA)),
+    once(nth0(IndexB,[c,d,e,f,g,a,b],NameB)),
+    DiatonicDelta is 7*(OctB-OctA)+IndexB-IndexA,
+    note_value([NameA,AccA,OctA],ValueA), note_value([NameB,AccB,OctB],ValueB),
+    Direction is ValueB-ValueA, Steps is abs(DiatonicDelta),
+    ( DiatonicDelta>0 -> Semitones=Direction
+    ; DiatonicDelta<0 -> Semitones is -Direction
+    ; Semitones is abs(Direction) ).
+isometric_major_or_perfect(0,0).
+isometric_major_or_perfect(1,2).
+isometric_major_or_perfect(2,4).
+isometric_major_or_perfect(3,5).
+isometric_major_or_perfect(4,7).
+isometric_major_or_perfect(5,9).
+isometric_major_or_perfect(6,11).
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Putting it all together: isometric_phrase/3
 %
@@ -463,7 +563,8 @@ check_sixths([A,B|Rest]) :-
 %   - The last note is reached by a step (second) from its predecessor.
 %   - There is only one highest note.
 %   - Leaps larger than a third have contrary recovery; fourths may resolve by a third.
-%   - Any upward sixth is minor (8 semitones), never major (9 semitones).
+%   - Only upward minor sixths are allowed; all sevenths and notated
+%     augmented and diminished intervals are excluded.
 %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Updated no_consecutive_repeats/1 using canonical forms.
@@ -601,6 +702,8 @@ check_leading_tone_rule(Phrase, Root) :-
 
 scale_leading_tone_policy(major, present).
 scale_leading_tone_policy(minor, absent).
+scale_leading_tone_policy(harmonic_minor, present).
+scale_leading_tone_policy(melodic_minor, present).
 scale_leading_tone_policy(dorian, absent).
 
 check_leading_tone_rule(Phrase, Root, Scale) :-
@@ -652,29 +755,84 @@ check_leading_tone_rule_aux([Prev, LT, Next | Rest], LeadingPC) :-
 %   - No immediately repeated two-note patterns.
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 isometric_phrase(ScaleType, Root, Phrase) :-
+    isometric_phrase_bounded(ScaleType,Root,9,96,Phrase).
+isometric_phrase_bounded(ScaleType, Root, Low, High, Phrase) :-
     is_note(Root),
+    isometric_note_within(Low,High,Root),
     scale_degrees(ScaleType, _),
+    ( ground(Phrase) -> is_list(Phrase), maplist(is_note,Phrase),
+                        maplist(isometric_note_within(Low,High),Phrase),
+                        check_isometric_interval_quality(Phrase)
+    ; true ),
     % Choose a phrase length between 8 and 12.
     between(8, 12, L),
     length(Phrase, L),
     % The phrase must start and end on the Root.
     Phrase = [Root | Rest],
     append(Middle0, [Root], Rest),
-    % Generate the intermediate notes from candidates in the scale (with canonical mapping).
-    phrase_notes(Middle0, Root, ScaleType),
+    % Generate intermediate scale notes with key-appropriate spelling where possible.
+    isometric_notes_directional(Middle0,Root,ScaleType,Low,High,Root),
     % Check the overall constraints.
     isometric_range_within(Phrase),
     last_preceded_by_second(Phrase),
     single_highest(Phrase),
     check_isometric_leaps(Phrase),
     check_sixths(Phrase),
+    check_isometric_interval_quality(Phrase),
     no_consecutive_repeats(Phrase),
     no_sevenths(Phrase),
     no_interval_exceeds_octave(Phrase),
     check_tritones(Phrase),
     check_isometric_broken_triads(Phrase),
     check_repeated_two_note_patterns(Phrase),
-    check_leading_tone_rule(Phrase, Root, ScaleType).
+    check_leading_tone_rule(Phrase, Root, ScaleType),
+    check_scale_direction(ScaleType,Root,Phrase).
+
+% An explicitly located, unique sounding high or low. The endpoints remain
+% Root; the other notes need not stay on one side of Root or move monotonically.
+% Unlike an upward arc, a downward arc cannot also require a unique highest
+% pitch: the root occurs at both ends and may be the maximum.
+isometric_phrase_extreme(Scale,Root,Direction,Extreme,Measure,Phrase) :-
+    isometric_phrase_extreme_bounded(Scale,Root,Direction,Extreme,Measure,9,96,Phrase).
+isometric_phrase_extreme_bounded(Scale,Root,Direction,Extreme,Measure,Low,High,Phrase) :-
+    memberchk(Direction,[up,down]), ground(Root), ground(Extreme),
+    is_note(Root), is_note(Extreme), scale_degrees(Scale,_),
+    isometric_note_within(Low,High,Root), isometric_note_within(Low,High,Extreme),
+    in_scale(Extreme,Root,Scale), integer(Measure), between(2,11,Measure),
+    note_value(Root,RootValue), note_value(Extreme,ExtremeValue),
+    ( Direction=up -> ExtremeValue>RootValue ; ExtremeValue<RootValue ),
+    abs(ExtremeValue-RootValue) =< 12,
+    isometric_scale_spelling(Root,Scale,Extreme,SpelledExtreme),
+    MinLength is max(8,Measure+1), between(MinLength,12,Length),
+    ( Measure=:=Length-1 -> interval(Extreme,Root,CadenceStep), memberchk(CadenceStep,[1,2])
+    ; true ),
+    length(Phrase,Length), Phrase=[Root|_], last(Phrase,Root),
+    nth1(Measure,Phrase,SpelledExtreme),
+    isometric_extreme_generate(Phrase,Root,Scale,Direction,ExtremeValue,Measure,Length,1,[],Low,High),
+    last_preceded_by_second(Phrase).
+
+isometric_extreme_generate([],_,_,_,_,_,_,_,_,_,_).
+isometric_extreme_generate([Note|Notes],Root,Scale,Direction,ExtremeValue,Target,Length,Index,Prefix,Low,High) :-
+    ( (Index=:=1 ; Index=:=Length ; Index=:=Target) -> true
+    ; isometric_phrase_notes_bounded([Note],Root,Scale,Low,High) ),
+    note_value(Note,Value),
+    Value>=Low, Value=<High,
+    ( Index=:=Target -> Value=:=ExtremeValue
+    ; Direction=up -> Value<ExtremeValue
+    ; Value>ExtremeValue ),
+    append(Prefix,[Note],Current), isometric_extreme_prefix(Current,Root,Scale),
+    Next is Index+1,
+    isometric_extreme_generate(Notes,Root,Scale,Direction,ExtremeValue,Target,Length,Next,Current,Low,High).
+
+% Apply the existing local melody rules as soon as their notes are available.
+isometric_extreme_prefix(Phrase,Root,Scale) :-
+    isometric_range_within(Phrase), no_consecutive_repeats(Phrase),
+    no_sevenths(Phrase), no_interval_exceeds_octave(Phrase), check_tritones(Phrase),
+    check_sixths(Phrase), check_isometric_broken_triads(Phrase),
+    check_isometric_interval_quality(Phrase),
+    check_repeated_two_note_patterns(Phrase), check_leading_tone_rule(Phrase,Root,Scale),
+    check_scale_direction(Scale,Root,Phrase),
+    ( Phrase=[_,_|_] -> check_isometric_leaps(Phrase) ; true ).
 
 % History is local to the current Prolog thread and persists across backtracking.
 :- nb_setval(generated_phrases, []).
@@ -715,10 +873,19 @@ isometric_phrase(ScaleType, Root, Phrase, History) :-
 %     no consecutive repeats, no consecutive sevenths, and no interval exceeding an octave).
 %
 isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase) :-
+    isometric_phrase_constrained_bounded(ScaleType,Root,Second,SecondToLast,9,96,Phrase).
+isometric_phrase_constrained_bounded(ScaleType, Root, Second, SecondToLast, Low, High, Phrase) :-
     % Ensure the given fixed notes are valid and in the scale.
     is_note(Root), is_note(Second), is_note(SecondToLast),
+    maplist(isometric_note_within(Low,High),[Root,Second,SecondToLast]),
     in_scale(Second, Root, ScaleType),
     in_scale(SecondToLast, Root, ScaleType),
+    check_isometric_interval_quality([Root,Second]),
+    check_isometric_interval_quality([SecondToLast,Root]),
+    ( ground(Phrase) -> is_list(Phrase), maplist(is_note,Phrase),
+                        maplist(isometric_note_within(Low,High),Phrase),
+                        check_isometric_interval_quality(Phrase)
+    ; true ),
     % Choose a total phrase length between 8 and 12.
     between(8, 12, L),
     % We already have 4 fixed positions: first (Root), second (Second),
@@ -726,24 +893,25 @@ isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase) :-
     % are the internal notes that we generate.
     FreeLen is L - 4,
     length(Middle, FreeLen),
-    % Generate free internal notes (apply candidate_note and canonical mapping).
-    phrase_notes(Middle, Root, ScaleType),
-    % Construct the full phrase.
+    % Construct first so supplied phrases constrain the generated middle.
     append([Root, Second], Middle, Temp1),
     append(Temp1, [SecondToLast, Root], Phrase),
+    isometric_notes_directional(Middle,Root,ScaleType,Low,High,Second),
     % Now enforce all the overall constraints.
     isometric_range_within(Phrase),
     last_preceded_by_second(Phrase),
     single_highest(Phrase),
     check_isometric_leaps(Phrase),
     check_sixths(Phrase),
+    check_isometric_interval_quality(Phrase),
     no_consecutive_repeats(Phrase),
     no_sevenths(Phrase),
     no_interval_exceeds_octave(Phrase),
     check_tritones(Phrase),
     check_isometric_broken_triads(Phrase),
     check_repeated_two_note_patterns(Phrase),
-    check_leading_tone_rule(Phrase, Root, ScaleType).
+    check_leading_tone_rule(Phrase, Root, ScaleType),
+    check_scale_direction(ScaleType,Root,Phrase).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % isometric_phrase_constrained(+ScaleType, +Root, +Second, +SecondToLast, -Phrase, -History)
@@ -765,6 +933,38 @@ isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase, Hist
     % Generate a candidate phrase using the constrained predicate.
     isometric_phrase_constrained(ScaleType, Root, Second, SecondToLast, Phrase),
     remember_generated_phrase(Phrase, History).
+
+% Internal pitches are written an octave above sounding guitar pitches. Try
+% the standard E2--E6 range first; the fallback extends only to drop-D D2.
+isometric_guitar_range(standard,40,88).
+isometric_guitar_range(drop_d,38,88).
+isometric_guitar_required(standard,_).
+isometric_guitar_required(drop_d,Phrase) :-
+    once((member(Note,Phrase), note_value(Note,Value), Value<40)).
+
+isometric_phrase_guitar(Scale,Root,Phrase) :-
+    isometric_phrase_guitar(Scale,Root,Phrase,_).
+isometric_phrase_guitar(Scale,Root,Phrase,Tuning) :-
+    isometric_guitar_range(Tuning,Low,High),
+    isometric_phrase_bounded(Scale,Root,Low,High,Phrase),
+    isometric_guitar_required(Tuning,Phrase).
+
+isometric_phrase_constrained_guitar(Scale,Root,Second,Penultimate,Phrase) :-
+    isometric_phrase_constrained_guitar(Scale,Root,Second,Penultimate,Phrase,_).
+isometric_phrase_constrained_guitar(Scale,Root,Second,Penultimate,Phrase,Tuning) :-
+    isometric_guitar_range(Tuning,Low,High),
+    isometric_phrase_constrained_bounded(Scale,Root,Second,Penultimate,Low,High,Phrase),
+    isometric_guitar_required(Tuning,Phrase).
+
+isometric_phrase_extreme_guitar(Scale,Root,Direction,Extreme,Measure,Phrase) :-
+    isometric_phrase_extreme_guitar(Scale,Root,Direction,Extreme,Measure,Phrase,_).
+isometric_phrase_extreme_guitar(Scale,Root,Direction,Extreme,Measure,Phrase,Tuning) :-
+    isometric_guitar_range(Tuning,Low,High),
+    ( Tuning==drop_d, Direction==down, ground(Extreme), is_note(Extreme) ->
+        note_value(Extreme,ExtremeValue), ExtremeValue<40
+    ; true ),
+    isometric_phrase_extreme_bounded(Scale,Root,Direction,Extreme,Measure,Low,High,Phrase),
+    isometric_guitar_required(Tuning,Phrase).
 
 % choosenisosols(+Count, +CandidateLimit, +Scale, +Root, +Filename)
 % Randomly sample without replacement from the first CandidateLimit solutions.
@@ -970,3 +1170,6 @@ fifth_note_duration(Duration,Ticks) :- note_duration_value(Duration,Ticks).
 
 
 :- ensure_loaded(diminution).
+:- ensure_loaded(rhythmic_cantus).
+
+:- ensure_loaded(triple_meter).

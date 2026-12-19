@@ -1,15 +1,16 @@
 # Musicomp: session handoff
 
-Updated 2026-11-30. The project is an experimental SWI-Prolog melody and
+Updated 2026-12-01. The project is an experimental SWI-Prolog melody and
 counterpoint generator. See README.md for commands and DEVELOPMENT.md for the
 broader roadmap. These notes record the recent fifth-species work and the
 user's preferences for continuing it.
 
 ## Current state
 
-- The working tree contains substantial **uncommitted** changes on `main`.
-  Preserve them; they include the work described here. No commit or push was
-  requested.
+- The work described below was committed as `61da60c` (Counterpoint
+  refinements) and pushed. At the start of the 2026-12-01 session, `main`
+  matched `origin/main` and the working tree was clean. Check `git status`
+  for changes made after that snapshot; do not assume a later tree is clean.
 - The parent repository ignores `*.xml`, `*.mid`, `*.mscz`, and `*.png`.
   The Grabner scans and generated review scores are available locally but
   are ignored by Git; they will not be included in an ordinary commit.
@@ -49,15 +50,15 @@ Fifth species has expanded from a continuously tied fourth-species skeleton:
   to internal E3–E7 in the guitar MusicXML layout; `fifth_species_in_range/6`
   accepts other inclusive internal-pitch bounds. These are pitch-range checks,
   not fingering validation.
-- A soft voice-independence preference favors avoiding a changed cantus pitch
-  that the counterpoint sounded in the previous measure. It is a bounded
+- Soft voice-independence preferences favor avoiding interior unisons and a
+  changed cantus pitch that the counterpoint sounded in the previous measure. They are bounded
   preference in fifth-species randomized trials, with the ordinary search and
   complete ordered fallback retained. The named penalty is separate from
   validity rules so future qualifiers can be added.
 
 The user liked the reviewed diminution, fifth-species, and first cambiata
-examples. The latest second cambiata was transcribed and implemented, and a
-score was generated, but its musical evaluation has not yet been reported.
+examples. On 2026-12-01 the user also found the second, cross-bar cambiata
+example acceptable.
 
 ## User preferences and future direction
 
@@ -78,16 +79,29 @@ score was generated, but its musical evaluation has not yet been reported.
 
 ## Suggested next work
 
-1. Invite review of `examples/florid_review/florid_cross_cambiata.xml`, whose
-   verified second Grabner figure spans measures 3–4. It is Git-ignored.
-2. Continue only after musical review: the fifth-measure G–F–D example in
-   Grabner example 50 is still only partially transcribed. Other possible work
+1. The fifth-measure G–F–D example in Grabner example 50 has been transcribed:
+   the lower counterpoint has quarter G, quarter F, half D, then whole C;
+   the upper cantus has dotted-half B, the same B reattacked as a quarter,
+   then whole C. The opening interval is a third. `grabner_examples.pl`
+   records it, and `write_event_counterpoint_xml/4` exports the independently
+   rhythmic voices. `fifth_species/4` still uses a whole-note cantus and does
+   not generate this figure. An initial `fifth_species_rhythmic/4` accepts
+   mixed untied cantus events, but requires the final two measures to retain
+   one sounding pitch each. Pitch-changing measures permit weak-beat stepwise
+   passing and neighboring dissonances while the counterpoint is sustained;
+   other dissonances remain restricted. It derives a skeleton from downbeats, then checks
+   the actual timeline; its unison preference checks actual sounding pitches,
+   while the previous-measure overlap preference uses downbeats. Review the
+   Git-ignored generated examples `rhythmic_cantus.xml` and
+   `rhythmic_cantus_b.xml` before extending this profile. Invite review of
+   the local Git-ignored score
+   `examples/florid_review/grabner_50_cadence.xml`. Other possible work
    includes additional passing and neighbor placements, ornamented suspension
    resolutions, dotted rhythms, and carefully scoped exceptional practices.
    Distinguish Grabner's general rules, preferences, and occasional liberties;
    verify notation before treating an example as authoritative.
-3. Revisit search performance as figures are added. Range filtering happens
+2. Revisit search performance as figures are added. Range filtering happens
    after candidate generation, and randomized searches may be slow.
-4. Longer term, define a stable module/API and explicit state for a web or
+3. Longer term, define a stable module/API and explicit state for a web or
    notation interface. The current main application remains non-modular;
    test suites intentionally run in separate Prolog processes.

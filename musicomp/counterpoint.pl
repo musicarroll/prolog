@@ -12,16 +12,19 @@ first_species(Scale, Cantus, Position, Counterpoint) :-
     sampled_species(first, Scale, Cantus, Position, Counterpoint).
 
 first_species_base(Scale, Cantus, Position, Counterpoint) :-
-    memberchk(Scale, [major, minor]),
+    memberchk(Scale, [major, minor, harmonic_minor, melodic_minor]),
     memberchk(Position, [above, below]),
     is_list(Cantus), length(Cantus, Length), Length >= 3,
     maplist(is_note, Cantus),
     Cantus = [Root|_], last(Cantus, Final),
     note_value(Root, RootValue), note_value(Final, RootValue),
-    cantus_scale_notes(Cantus, Root, Scale),
+    cantus_scale_notes(Cantus, Root, Scale), check_scale_direction(Scale,Root,Cantus),
     append(_, [Penultimate, Final], Cantus),
     interval(Penultimate, Final, LastStep), memberchk(LastStep, [1,2]),
     species_notes(Cantus, Root, Scale, Position, Counterpoint),
+    counterpoint_static_spacing(Cantus,first,Counterpoint),
+    counterpoint_leading_tone_downbeats(Cantus,first,Counterpoint),
+    check_scale_direction(Scale,Root,Counterpoint),
     mostly_steps(Counterpoint),
     range_within(Counterpoint),
     unique_extremes(Counterpoint).
@@ -65,6 +68,7 @@ species_candidate(C, Root, Scale, Position, Place, N) :-
     cooperative_search_tick,
     note_value(C, CV),
     species_distance(Place, Position, Distance),
+    Distance =< 16,
     ( Position = above -> V is CV + Distance ; V is CV - Distance ),
     V >= 9, V =< 96,
     Oct is V div 12, PC is V mod 12,
@@ -102,16 +106,19 @@ second_species(Scale, Cantus, Position, Counterpoint) :-
     sampled_species(second, Scale, Cantus, Position, Counterpoint).
 
 second_species_base(Scale, Cantus, Position, Counterpoint) :-
-    memberchk(Scale, [major, minor]), memberchk(Position, [above, below]),
+    memberchk(Scale, [major, minor, harmonic_minor, melodic_minor]), memberchk(Position, [above, below]),
     is_list(Cantus), length(Cantus, Length), Length >= 3,
     maplist(is_note, Cantus), Cantus = [Root|_], last(Cantus, Final),
     note_value(Root, RootValue), note_value(Final, RootValue),
-    cantus_scale_notes(Cantus, Root, Scale),
+    cantus_scale_notes(Cantus, Root, Scale), check_scale_direction(Scale,Root,Cantus),
     append(_, [Penultimate, Final], Cantus),
     interval(Penultimate, Final, Step), memberchk(Step, [1,2]),
     Cantus = [First|Rest],
     species_candidate(First, Root, Scale, Position, start, Down),
     second_species_measures(First, Rest, Root, Scale, Position, Down, none, Counterpoint),
+    counterpoint_static_spacing(Cantus,second,Counterpoint),
+    counterpoint_leading_tone_downbeats(Cantus,second,Counterpoint),
+    check_scale_direction(Scale,Root,Counterpoint),
     mostly_steps(Counterpoint), range_within(Counterpoint), unique_extremes(Counterpoint).
 
 second_species_measures(C, [Next|Rest], Root, Scale, Position, Down, PreviousLeap,
@@ -129,7 +136,7 @@ second_species_measures(C, [Next|Rest], Root, Scale, Position, Down, PreviousLea
                         species_candidate(Next, Root, Scale, Position, NextPlace), NextDown) ),
     species_transition(C, Next, Weak, NextDown, WeakLeap, NextLeap),
     second_passing_rule(C, Down, Weak, NextDown),
-    second_downbeat_rule(C, Next, Down, NextDown),
+    second_species_downbeat_rule(C, Next, Down, NextDown),
     ( Rest = [] ->
         second_cadence(C, Next, Weak, NextDown, Root), Notes = [NextDown]
     ; second_species_measures(Next, Rest, Root, Scale, Position, NextDown, NextLeap, Notes)
@@ -137,7 +144,7 @@ second_species_measures(C, [Next|Rest], Root, Scale, Position, Down, PreviousLea
 
 % Weak beats can be consonant or dissonant; no unison or crossing inside.
 second_weak_candidate(C, Root, Scale, Position, Place, N) :-
-    note_value(C, CV), between(1, 19, Distance),
+    note_value(C, CV), between(1, 16, Distance),
     ( Position = above -> V is CV + Distance ; V is CV - Distance ),
     V >= 9, V =< 96, Oct is V div 12, PC is V mod 12,
     canonical_pitch_class(PC, Name, Acc), N = [Name,Acc,Oct],
@@ -154,6 +161,7 @@ second_passing_rule(C, Down, Weak, NextDown) :-
 
 % Disallow consecutive perfect intervals and similar motion into a perfect
 % fifth, octave, or unison between successive downbeats.
+% Retained for species whose profiles use the stricter downbeat comparison.
 second_downbeat_rule(C1, C2, N1, N2) :-
     interval(C1, N1, I1), interval(C2, N2, I2),
     P1 is I1 mod 12, P2 is I2 mod 12,
@@ -162,6 +170,15 @@ second_downbeat_rule(C1, C2, N1, N2) :-
     note_value(N1, NV1), note_value(N2, NV2),
     CantusMotion is CV2-CV1, CounterMotion is NV2-NV1,
     \+ (memberchk(P2, [0,7]), CantusMotion*CounterMotion > 0).
+
+% In second species, reject the same perfect interval on consecutive
+% downbeats. The actual weak-to-strong transition is separately checked by
+% species_transition/6; comparing nonadjacent downbeats for a direct approach
+% would ignore the intervening half note.
+second_species_downbeat_rule(C1, C2, N1, N2) :-
+    interval(C1,N1,I1), interval(C2,N2,I2),
+    P1 is I1 mod 12, P2 is I2 mod 12,
+    \+ (memberchk(P1,[0,7]), P1=:=P2).
 
 second_cadence(C, Final, Weak, Last, Root) :-
     note_value(C, CV), note_value(Final, FV),
@@ -183,11 +200,11 @@ third_species(Scale, Cantus, Position, Counterpoint) :-
 
 
 third_species_base(Mode, Scale, Cantus, Position, Counterpoint) :-
-    memberchk(Scale, [major, minor]), memberchk(Position, [above, below]),
+    memberchk(Scale, [major, minor, harmonic_minor, melodic_minor]), memberchk(Position, [above, below]),
     is_list(Cantus), length(Cantus, Length), Length >= 3,
     maplist(is_note, Cantus), Cantus = [Root|_], last(Cantus, Final),
     note_value(Root, RootValue), note_value(Final, RootValue),
-    cantus_scale_notes(Cantus, Root, Scale),
+    cantus_scale_notes(Cantus, Root, Scale), check_scale_direction(Scale,Root,Cantus),
     append(_, [Penultimate, Final], Cantus),
     interval(Penultimate, Final, Step), memberchk(Step, [1,2]),
     Cantus = [First|Rest],
@@ -195,6 +212,9 @@ third_species_base(Mode, Scale, Cantus, Position, Counterpoint) :-
     note_value(Down, OpeningValue),
     third_species_measures(Mode, First, Rest, Root, Scale, Position, Down, none, none,
                            bounds(OpeningValue,OpeningValue,none), Counterpoint),
+    counterpoint_static_spacing(Cantus,third,Counterpoint),
+    counterpoint_leading_tone_downbeats(Cantus,third,Counterpoint),
+    check_scale_direction(Scale,Root,Counterpoint),
     mostly_steps(Counterpoint), range_within(Counterpoint), unique_extremes(Counterpoint).
 
 third_species_measures(Mode, C, [Next|Rest], Root, Scale, Position, Down, PreviousLeap,
@@ -229,12 +249,20 @@ third_species_measures(Mode, C, [Next|Rest], Root, Scale, Position, Down, Previo
     extend_counterpoint_bounds(TargetBounds, NextDown, Bounds4),
     species_transition(C, Next, Beat4, NextDown, Leap4, NextLeap),
     third_dissonance_rule(C, Beat3, Beat4, NextDown),
-    second_downbeat_rule(C, Next, Down, NextDown),
+    third_species_accented_perfect_rule(C, Next, Down, Beat3, NextDown),
     ( Rest = [] ->
         second_cadence(C, Next, Beat4, NextDown, Root), Notes = [NextDown]
     ; third_species_measures(Mode, Next, Rest, Root, Scale, Position, NextDown, NextLeap, Pattern,
                              Bounds4, Notes)
     ).
+
+% Third-species perfect intervals cannot repeat on successive downbeats or
+% from beat three to the next downbeat. Actual barline motion is checked by
+% species_transition/6; similar motion between nonadjacent beats alone is
+% not a direct approach.
+third_species_accented_perfect_rule(C, Next, Down, Beat3, NextDown) :-
+    second_species_downbeat_rule(C, Next, Down, NextDown),
+    second_species_downbeat_rule(C, Next, Beat3, NextDown).
 
 % Beat 1 is already consonant by species_candidate/6. Beat 3 is consonant,
 % unless beats 2 and 4 are consonant and beat 3 is approached by step.
@@ -282,7 +310,7 @@ third_note_offset(C, Root, Scale, Position, Place, Previous, Offset, N) :-
     note_value(Previous, PV), V is PV+Offset,
     V >= 9, V =< 96, note_value(C, CV),
     ( Position = above -> Distance is V-CV ; Distance is CV-V ),
-    Distance >= 1, Distance =< 19,
+    Distance >= 1, Distance =< 16,
     Oct is V div 12, PC is V mod 12,
     canonical_pitch_class(PC, Name, Acc), N = [Name,Acc,Oct],
     species_scale_note(N, Root, Scale, Place).
@@ -330,27 +358,42 @@ fourth_species(Scale, Cantus, Position, Measures) :-
     sampled_species(fourth, Scale, Cantus, Position, Measures).
 
 fourth_species_base(Scale, Cantus, Position, Measures) :-
-    memberchk(Scale, [major,minor]), memberchk(Position, [above,below]),
+    memberchk(Scale, [major,minor,harmonic_minor,melodic_minor]), memberchk(Position, [above,below]),
     is_list(Cantus), length(Cantus, Length), Length >= 3,
     maplist(is_note, Cantus), Cantus = [Root|_], last(Cantus, Final),
     note_value(Root, RootValue), note_value(Final, RootValue),
-    cantus_scale_notes(Cantus, Root, Scale),
+    cantus_scale_notes(Cantus, Root, Scale), check_scale_direction(Scale,Root,Cantus),
     append(_, [Penultimate, Final], Cantus),
     note_value(Penultimate, PV), CadenceDegree is (PV-RootValue) mod 12,
     memberchk(CadenceDegree, [2,11]),
     interval(Penultimate, Final, Step), memberchk(Step, [1,2]),
     Cantus = [First, Next|Rest],
+    Measures = [[rest,Preparation]|Tail],
     species_candidate(First, Root, Scale, Position, start, Preparation),
     fourth_measures(First, Next, Rest, Root, Scale, Position, Preparation,
                     none, none, Tail, Attacks),
-    Measures = [[rest,Preparation]|Tail],
+    counterpoint_static_spacing(Cantus,fourth,Measures),
+    counterpoint_leading_tone_downbeats(Cantus,fourth,Measures),
     AttackNotes = [Preparation|Attacks],
-    mostly_steps(AttackNotes), range_within(AttackNotes), unique_extremes(AttackNotes).
+    check_scale_direction(Scale,Root,AttackNotes),
+    fourth_mostly_steps(AttackNotes), fourth_range_within(AttackNotes), unique_extremes(AttackNotes).
+
+% Keep these small fourth-species checks free of nested findall/3 calls: the
+% bounded sampler can otherwise disturb an enclosing caller's result collector.
+fourth_mostly_steps(Notes) :-
+    fourth_attack_intervals(Notes, Intervals), include(is_step, Intervals, Steps),
+    length(Intervals, Count), length(Steps, StepCount), StepCount*2 > Count.
+fourth_attack_intervals([_], []).
+fourth_attack_intervals([A,B|Rest], [D|Intervals]) :-
+    interval(A, B, D), fourth_attack_intervals([B|Rest], Intervals).
+fourth_range_within(Notes) :-
+    maplist(note_value, Notes, Values), min_list(Values, Min), max_list(Values, Max), Max-Min =< 16.
 
 % For each interior measure the previous weak-beat note is held on the
 % downbeat. A dissonant held note must resolve downward by step.
 fourth_measures(PreviousC, C, [Next|Rest], Root, Scale, Position, Held,
                 PreviousStrong, PreviousLeap, [[tie(Held),Weak]|Measures], [Weak|Attacks]) :-
+    counterpoint_bar_span([C],[Held]),
     ( PreviousStrong = none -> true
     ; second_downbeat_rule(PreviousC, C, PreviousStrong, Held) ),
     ( Rest = [] -> Place = penultimate ; Place = middle ),
@@ -360,6 +403,7 @@ fourth_measures(PreviousC, C, [Next|Rest], Root, Scale, Position, Held,
                         species_candidate(C, Root, Scale, Position, Place), Weak) ),
     species_transition(C, C, Held, Weak, PreviousLeap, Leap),
     fourth_resolution(C, Held, Weak, Position),
+    fourth_weak_perfect_rule(PreviousC, C, Held, Weak),
     fourth_no_delayed_perfect(PreviousC, C, Held, Weak),
     ( Rest = [] -> fourth_cadential_suspension(C, Held, Weak, Position) ; true ),
     fourth_measures(C, Next, Rest, Root, Scale, Position, Weak,
@@ -374,6 +418,7 @@ fourth_measures(PreviousC, C, [Final], Root, Scale, Position, PreviousWeak,
     ; second_downbeat_rule(PreviousC, C, PreviousStrong, Strong) ),
     species_candidate(C, Root, Scale, Position, penultimate, Weak),
     species_transition(C, C, Strong, Weak, StrongLeap, WeakLeap),
+    fourth_weak_perfect_rule(PreviousC, C, PreviousWeak, Weak),
     species_candidate(Final, Root, Scale, Position, end, Last),
     species_transition(C, Final, Weak, Last, WeakLeap, _),
     second_cadence(C, Final, Weak, Last, Root),
@@ -392,6 +437,11 @@ fourth_resolution(C, Held, Weak, Position) :-
       note_value(Held, H), note_value(Weak, W), Step is H-W,
       memberchk(Step, [1,2])
     ).
+
+% Successive weak beats also form a perceptible contrapuntal skeleton, even
+% when the intervening held downbeat is consonant.
+fourth_weak_perfect_rule(PreviousC, C, PreviousWeak, Weak) :-
+    second_species_downbeat_rule(PreviousC, C, PreviousWeak, Weak).
 
 % A dissonant suspension must not hide successive octaves or fifths.
 fourth_no_delayed_perfect(PreviousC, C, Held, Resolution) :-
@@ -464,12 +514,21 @@ fifth_species_guitar(Scale, Cantus, Position, Measures) :-
     fifth_species_in_range(Scale,Cantus,Position,[e,0,3],[e,0,7],Measures).
 
 fifth_species_base(Scale, Cantus, Position, Measures) :-
+    fifth_species_with_skeleton(Scale, Cantus, Position, _, Measures).
+
+% Completion can supply a partial skeleton to constrain the search before
+% filling in ornaments. Both entry points validate the complete score here.
+fifth_species_with_skeleton(Scale, Cantus, Position, Skeleton, Measures) :-
     fifth_skeleton(Scale, Cantus, Position, Skeleton),
     Cantus = [Root|_],
     fifth_decorate(Cantus, Skeleton, Root, Scale, Position, Measures, 0, Count),
+    counterpoint_static_spacing(Cantus,fifth,Measures),
+    counterpoint_leading_tone_downbeats(Cantus,fifth,Measures),
+    florid_barline_motion(Cantus,Measures),
+    florid_suspension_resolutions(Cantus,Measures),
     Count > 0,
     grabner_ties_valid(Measures),
-    fifth_attacks(Measures, Attacks),
+    fifth_attacks(Measures, Attacks), check_scale_direction(Scale,Root,Attacks),
     findall(Bar,(member(Bar,Measures),memberchk(note(_,eighth,_),Bar)),EighthBars),
     length(EighthBars,EighthCount), EighthCount =< 1,
     mostly_steps(Attacks), range_within(Attacks), unique_extremes(Attacks),
@@ -480,16 +539,17 @@ fifth_species_base(Scale, Cantus, Position, Measures) :-
 % Fifth species also permits an internal untied half-note measure, followed
 % by a fresh preparation; the penultimate suspension remains mandatory.
 fifth_skeleton(Scale, Cantus, Position, Measures) :-
-    memberchk(Scale, [major,minor]), memberchk(Position, [above,below]),
+    memberchk(Scale, [major,minor,harmonic_minor,melodic_minor]), memberchk(Position, [above,below]),
     is_list(Cantus), length(Cantus, Length), Length >= 3,
     maplist(is_note, Cantus), Cantus = [Root|_], last(Cantus, Final),
     note_value(Root, RootValue), note_value(Final, RootValue),
-    cantus_scale_notes(Cantus, Root, Scale),
+    cantus_scale_notes(Cantus, Root, Scale), check_scale_direction(Scale,Root,Cantus),
     append(_, [Penultimate, Final], Cantus),
     note_value(Penultimate, PV), CadenceDegree is (PV-RootValue) mod 12,
     memberchk(CadenceDegree, [2,11]),
     interval(Penultimate, Final, Step), memberchk(Step, [1,2]),
     Cantus = [First,Next|Rest],
+    Measures = [FirstMeasure|Tail],
     species_candidate(First, Root, Scale, Position, start, Opening),
     ( FirstMeasure = [rest,Opening], Preparation = Opening, InitialAttacks = [Opening], InitialLeap = none
     ; species_candidate(First,Root,Scale,Position,middle,Preparation),
@@ -497,11 +557,12 @@ fifth_skeleton(Scale, Cantus, Position, Measures) :-
       FirstMeasure = [Opening,Preparation], InitialAttacks = [Opening,Preparation] ),
     fifth_skeleton_measures(First,Next,Rest,Root,Scale,Position,Preparation,
                             none,InitialLeap,Tail,Attacks),
-    Measures = [FirstMeasure|Tail], append(InitialAttacks,Attacks,AllAttacks),
+    append(InitialAttacks,Attacks,AllAttacks),
     mostly_steps(AllAttacks), range_within(AllAttacks), unique_extremes(AllAttacks).
 
 fifth_skeleton_measures(PreviousC, C, [Next|Rest], Root, Scale, Position, Held,
                         PreviousStrong, PreviousLeap, [[tie(Held),Weak]|Measures], [Weak|Attacks]) :-
+    counterpoint_bar_span([C],[Held]),
     ( PreviousStrong = none -> true ; second_downbeat_rule(PreviousC,C,PreviousStrong,Held) ),
     ( Rest = [] -> Place = penultimate ; Place = middle ),
     length([C,Next|Rest], Remaining),
@@ -635,6 +696,57 @@ fifth_interior(_, PreviousWeak, [C,Next|Cs], [[Strong,Weak]|Ms], Root, Scale, Po
       fifth_break_transitions(C,PreviousWeak,[Strong,Passing,Weak]),
       Measure = [note(Strong,half,none),note(Passing,quarter,none),note(Weak,quarter,none)],
       Count1 is Count0+1
+    ; nb_current(musicomp_rhythmic_cantus,RhythmicCantus),
+      length(RhythmicCantus,Total), length([C,Next|Cs],Remaining), Index is Total-Remaining,
+      nth0(Index,RhythmicCantus,CantusBar), \+ rhythmic_constant_measure(CantusBar),
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,FirstEighth),
+      third_note_candidate(C,Root,Scale,Position,middle,FirstEighth,SecondEighth),
+      fifth_break_transitions(C,PreviousWeak,[Strong,FirstEighth,SecondEighth,Weak]),
+      Measure = [note(Strong,quarter,none),note(FirstEighth,eighth,none),
+                 note(SecondEighth,eighth,none),note(Weak,half,WeakTie)],
+      rhythmic_frames(CantusBar,Measure,Frames),
+      nth0(2,Frames,frame(PassingCantus,FirstEighth,_)),
+      nth0(3,Frames,frame(SameCantus,SecondEighth,_)),
+      note_value(PassingCantus,CantusValue), note_value(SameCantus,CantusValue),
+      \+ third_consonant(PassingCantus,FirstEighth),
+      third_consonant(PassingCantus,SecondEighth),
+      rhythmic_counterpoint_valid([CantusBar],[Measure],Position),
+      Count1 is Count0+1
+    ; nb_current(musicomp_rhythmic_cantus,RhythmicCantus),
+      length(RhythmicCantus,Total), length([C,Next|Cs],Remaining), Index is Total-Remaining,
+      nth0(Index,RhythmicCantus,CantusBar), \+ rhythmic_constant_measure(CantusBar),
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,Resolution),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Resolution,Weak]),
+      Measure = [note(Strong,dotted_quarter,none),note(Resolution,eighth,none),
+                 note(Weak,half,WeakTie)],
+      rhythmic_frames(CantusBar,Measure,Frames),
+      nth0(2,Frames,frame(PassingCantus,Strong,_)),
+      nth0(3,Frames,frame(SameCantus,Resolution,_)),
+      note_value(PassingCantus,CantusValue), note_value(SameCantus,CantusValue),
+      \+ third_consonant(PassingCantus,Strong), third_consonant(PassingCantus,Resolution),
+      rhythmic_counterpoint_valid([CantusBar],[Measure],Position),
+      Count1 is Count0+1
+    ; WeakTie = none, nb_current(musicomp_rhythmic_cantus,RhythmicCantus),
+      length(RhythmicCantus,Total), length([C,Next|Cs],Remaining), Index is Total-Remaining,
+      rhythmic_passing_at(RhythmicCantus,Index,6), nth0(Index,RhythmicCantus,CantusBar),
+      third_note_candidate(C,Root,Scale,Position,middle,Strong,Middle),
+      third_note_candidate(C,Root,Scale,Position,middle,Middle,Dissonance),
+      % The sounding resolution need not be consonant with the downbeat
+      % skeleton; it must be consonant with the actual passing tone.
+      ( Resolution = Weak
+      ; third_note_candidate(C,Root,Scale,Position,middle,Dissonance,Resolution),
+        Resolution \= Weak ),
+      fifth_break_transitions(C,PreviousWeak,[Strong,Middle,Dissonance,Resolution]),
+      Measure = [note(Strong,half,none),note(Middle,quarter,none),
+                 note(Dissonance,eighth,none),note(Resolution,eighth,none)],
+      rhythmic_frames(CantusBar,Measure,Frames),
+      nth0(6,Frames,frame(PassingCantus,Dissonance,_)),
+      nth0(7,Frames,frame(SameCantus,Resolution,_)),
+      note_value(PassingCantus,CantusValue), note_value(SameCantus,CantusValue),
+      \+ third_consonant(PassingCantus,Dissonance), third_consonant(PassingCantus,Resolution),
+      interval(Dissonance,Resolution,Step), memberchk(Step,[1,2]),
+      NextPrevious = Resolution,
+      Count1 is Count0+1
     ; third_note_candidate(C,Root,Scale,Position,middle,Strong,Neighbor),
       fifth_neighbor_figure(C,Strong,Neighbor),
       fifth_break_transitions(C,PreviousWeak,[Strong,Neighbor,Strong,Weak]),
@@ -665,7 +777,8 @@ fifth_interior(_, PreviousWeak, [C,Next|Cs], [[Strong,Weak]|Ms], Root, Scale, Po
                  note(Third,quarter,none),note(Weak,quarter,none)],
       Count1 is Count0+1
     ; Measure = [note(Strong,half,none),note(Weak,half,WeakTie)], Count1 = Count0 ),
-    fifth_interior(C,Weak,[Next|Cs],Ms,Root,Scale,Position,Events,Count1,Count).
+    ( var(NextPrevious) -> NextPrevious = Weak ; true ),
+    fifth_interior(C,NextPrevious,[Next|Cs],Ms,Root,Scale,Position,Events,Count1,Count).
 
 % On the second quarter, pass by step in the same direction between
 % consonant structural notes; the passing pitch itself may be dissonant.
@@ -730,13 +843,137 @@ voice_preference_penalty(recent_cantus_overlap, Cantus, Species, Counterpoint, P
           maplist(note_value,Cantus,CantusValues), maplist(measure_values,Measures,Values),
           recent_cantus_overlaps(CantusValues,Values,Penalty))).
 
+% Count interior measures containing a sounding unison. Opening and final
+% unisons remain conventional and are not penalized.
+voice_preference_penalty(interior_unison, _, fifth, Counterpoint, Penalty) :-
+    nb_current(musicomp_rhythmic_cantus, RhythmicCantus), !,
+    rhythmic_interior_unison_penalty(RhythmicCantus,Counterpoint,Penalty).
+voice_preference_penalty(interior_unison, Cantus, Species, Counterpoint, Penalty) :-
+    once((counterpoint_measures(Species,Counterpoint,Measures),
+          same_length(Cantus,Measures),
+          Cantus = [_|CantusTail], Measures = [_|MeasureTail],
+          append(InteriorCantus,[_],CantusTail), append(InteriorMeasures,[_],MeasureTail),
+          maplist(note_value,InteriorCantus,Values),
+          maplist(measure_values,InteriorMeasures,MeasuresValues),
+          interior_unison_count(Values,MeasuresValues,Penalty))).
+
+% Count each arrival after the third consecutive parallel imperfect interval.
+% A change in only one voice breaks the run. Measures contain sounding pitches,
+% so an intervening ornament also breaks it rather than being overlooked.
+voice_preference_penalty(parallel_imperfects, _, fifth, Counterpoint, Penalty) :-
+    nb_current(musicomp_rhythmic_cantus,RhythmicCantus), !,
+    same_length(RhythmicCantus,Counterpoint),
+    maplist(rhythmic_frames,RhythmicCantus,Counterpoint,FrameBars),
+    append(FrameBars,Frames),
+    findall(pair(C,N),member(frame(C,N,_),Frames),Pairs),
+    imperfect_parallel_pairs(Pairs,none,0,0,Penalty).
+voice_preference_penalty(parallel_imperfects, Cantus, fourth, Counterpoint, Penalty) :- !,
+    maplist(parallel_fourth_notes, Counterpoint, Measures),
+    same_length(Cantus, Measures), fourth_cantus_pairs(Cantus, Measures, Pairs),
+    imperfect_parallel_pairs(Pairs, none, 0, 0, Penalty).
+voice_preference_penalty(parallel_imperfects, Cantus, Species, Counterpoint, Penalty) :-
+    once((parallel_preference_measures(Species,Counterpoint,Measures),
+          imperfect_parallel_penalty(Cantus,Measures,Penalty))).
+fourth_cantus_pairs([], [], []).
+fourth_cantus_pairs([C|Cs], [Bar|Bars], Pairs) :-
+    maplist(fourth_cantus_pair(C), Bar, Here),
+    fourth_cantus_pairs(Cs, Bars, Rest), append(Here, Rest, Pairs).
+fourth_cantus_pair(C, N, pair(C,N)).
+parallel_preference_measures(fifth,Written,Measures) :- !,
+    maplist(parallel_fifth_notes,Written,Measures).
+parallel_preference_measures(fourth,Written,Measures) :- !,
+    maplist(parallel_fourth_notes,Written,Measures).
+parallel_preference_measures(Species,Written,Measures) :-
+    counterpoint_measures(Species,Written,Measures).
+parallel_fifth_notes(Events,Notes) :- maplist(parallel_fifth_note,Events,Notes).
+parallel_fifth_note(note(Note,_,_),Note).
+parallel_fifth_note(rest(_),rest).
+parallel_fourth_notes(Events,Notes) :- maplist(parallel_fourth_note,Events,Notes).
+parallel_fourth_note(tie(Note),Note).
+parallel_fourth_note(rest,rest).
+parallel_fourth_note(Note,Note) :- is_note(Note).
+
+% Check the sounding downbeat, including a tie; an opening rest has no pitch.
+counterpoint_leading_tone_downbeats(Cantus,Species,Counterpoint) :-
+    Cantus=[Root|_],
+    parallel_preference_measures(Species,Counterpoint,Measures),
+    maplist(counterpoint_leading_tone_bar(Root),Cantus,Measures).
+counterpoint_leading_tone_bar(_,_,[rest|_]) :- !.
+counterpoint_leading_tone_bar(Root,C,[N|_]) :-
+    note_value(Root,R), note_value(C,CV), note_value(N,NV),
+    \+ ((CV-R) mod 12 =:= 11, (NV-CV) mod 12 =:= 0).
+
+% Compare the notes actually sounding on either side of a barline.
+florid_barline_motion(Cantus,Measures) :-
+    ( nb_current(musicomp_rhythmic_cantus,Rhythmic) ->
+        maplist(rhythmic_bar_edges,Rhythmic,Edges)
+    ; maplist(static_bar_edges,Cantus,Edges) ),
+    florid_barline_edges(Edges,Measures).
+static_bar_edges(Note,edge(Note,Note)).
+rhythmic_bar_edges(Bar,edge(First,Last)) :-
+    Bar=[note(First,_,_)|_], last(Bar,note(Last,_,_)).
+florid_barline_edges([_],[_]).
+florid_barline_edges([edge(_,C),edge(Next,End)|Cs],[Bar,NextBar|Bars]) :-
+    last(Bar,LastEvent), NextBar=[FirstEvent|_],
+    florid_boundary_motion(C,Next,LastEvent,FirstEvent),
+    florid_barline_edges([edge(Next,End)|Cs],[NextBar|Bars]).
+florid_boundary_motion(_,_,rest(_),_) :- !.
+florid_boundary_motion(_,_,_,rest(_)) :- !.
+florid_boundary_motion(C,Next,note(Last,_,_),note(First,_,_)) :-
+    maplist(note_value,[C,Next,Last,First],[CV,NV,LV,FV]),
+    CM is NV-CV, NM is FV-LV,
+    \+ (CM*NM>0, abs(CM)>2, abs(NM)>2).
+
+% A dissonant held downbeat may not resolve to an octave.
+florid_suspension_resolutions(Cantus,Measures) :-
+    ( nb_current(musicomp_rhythmic_cantus,Rhythmic) -> CantusBars=Rhythmic
+    ; maplist(static_cantus_bar,Cantus,CantusBars) ),
+    maplist(florid_suspension_bar,CantusBars,Measures).
+static_cantus_bar(C,[note(C,whole,none)]).
+florid_suspension_bar(CantusBar,Bar) :-
+    CantusBar=[note(C,_,_)|_],
+    ( Bar=[note(Held,Duration,stop),note(Resolution,_,_)|_],
+      \+ third_consonant(C,Held) ->
+        rhythmic_duration(Duration,Offset), rhythmic_bar_slots(CantusBar,Slots),
+        nth0(Offset,Slots,ResolutionCantus), interval(ResolutionCantus,Resolution,D),
+        \+ (D>=12, D mod 12=:=0)
+    ; true ).
+imperfect_parallel_penalty(Cantus,Measures,Penalty) :-
+    same_length(Cantus,Measures),
+    findall(pair(C,N),(nth0(I,Cantus,C),nth0(I,Measures,Bar),member(N,Bar)),Pairs),
+    imperfect_parallel_pairs(Pairs,none,0,0,Penalty).
+imperfect_parallel_pairs([],_,_,Count,Count).
+imperfect_parallel_pairs([pair(_,rest)|Pairs],_,_,Count,Penalty) :- !,
+    imperfect_parallel_pairs(Pairs,none,0,Count,Penalty).
+imperfect_parallel_pairs([pair(C,N)|Pairs],Previous,Run,Count,Penalty) :-
+    note_value(C,CV), note_value(N,NV), imperfect_interval(CV,NV,Kind),
+    ( Previous = previous(PC,PN,_), CV =:= PC, NV =:= PN ->
+        NextRun=Run, Extra=0
+    ; Previous = previous(PC,PN,PreviousKind), Kind \= none, Kind == PreviousKind,
+      DC is CV-PC, DN is NV-PN, DC*DN > 0 ->
+        NextRun is Run+1, ( NextRun>3 -> Extra=1 ; Extra=0 )
+    ; ( Kind=none -> NextRun=0 ; NextRun=1 ), Extra=0 ),
+    NextCount is Count+Extra,
+    imperfect_parallel_pairs(Pairs,previous(CV,NV,Kind),NextRun,NextCount,Penalty).
+imperfect_interval(C,N,Kind) :-
+    D is abs(N-C),
+    ( memberchk(D,[3,4]) -> Kind=third
+    ; memberchk(D,[8,9]) -> Kind=sixth
+    ; memberchk(D,[15,16]) -> Kind=tenth
+    ; Kind=none ).
 recent_cantus_overlaps([_], [_], 0).
 recent_cantus_overlaps([Previous,Current|Rest], [PreviousBar,CurrentBar|Bars], Count) :-
     ( Previous =\= Current, memberchk(Current,PreviousBar) -> Here = 1 ; Here = 0 ),
     recent_cantus_overlaps([Current|Rest],[CurrentBar|Bars],Remaining), Count is Here+Remaining.
+interior_unison_count([],[],0).
+interior_unison_count([Pitch|Pitches],[Bar|Bars],Count) :-
+    ( memberchk(Pitch,Bar) -> Here = 1 ; Here = 0 ),
+    interior_unison_count(Pitches,Bars,Remaining), Count is Here+Remaining.
 
 % Each registered qualifier contributes to a score; none changes validity.
 voice_preference_rule(recent_cantus_overlap).
+voice_preference_rule(interior_unison).
+voice_preference_rule(parallel_imperfects).
 voice_preference_total(Cantus, Species, Counterpoint, Total) :-
     findall(Penalty,
         (voice_preference_rule(Rule),
@@ -786,11 +1023,32 @@ group_species_notes(Size, Notes, [Measure|Rest]) :-
     group_species_notes(Size, Remaining, Rest).
 
 fourth_measure_notes(Written, Notes) :-
-    findall(Note, (member(Item, Written),
-                   (Item = tie(Note) ; Item = [_,_,_], Note = Item)), Notes).
+    (ground(Written), is_list(Written) -> fourth_measure_notes_ground(Written, Notes)
+    ; findall(Note, (member(Item, Written),
+                     (Item = tie(Note) ; Item = [_,_,_], Note = Item)), Notes)).
+fourth_measure_notes_ground([], []).
+fourth_measure_notes_ground([tie(Note)|Rest], [Note|Notes]) :- !,
+    fourth_measure_notes_ground(Rest, Notes).
+fourth_measure_notes_ground([Note|Rest], [Note|Notes]) :-
+    Note = [_,_,_], !, fourth_measure_notes_ground(Rest, Notes).
+fourth_measure_notes_ground([_|Rest], Notes) :- fourth_measure_notes_ground(Rest, Notes).
 fifth_measure_notes(Written, Notes) :-
     findall(Note, member(note(Note,_,_), Written), Notes).
 measure_values(Notes, Values) :- maplist(note_value, Notes, Values).
+
+% The complete pitch span of both voices in a measure is at most a major tenth.
+% This includes tied notes and notes that do not sound at the same time.
+counterpoint_bar_span(CantusNotes, CounterNotes) :-
+    append(CantusNotes, CounterNotes, Notes), Notes = [_|_],
+    maplist(note_value, Notes, Values),
+    min_list(Values, Min), max_list(Values, Max), Max-Min =< 16.
+
+counterpoint_static_spacing(Cantus, Species, Counterpoint) :-
+    counterpoint_measures(Species, Counterpoint, Measures),
+    same_length(Cantus, Measures),
+    maplist(counterpoint_static_bar_span, Cantus, Measures).
+counterpoint_static_bar_span(CantusNote, Notes) :-
+    counterpoint_bar_span([CantusNote], Notes).
 
 % Randomize direction, not validity: on backtracking the other direction is
 % still explored, including when a chosen direction has no valid continuation.
@@ -850,7 +1108,8 @@ species_with_contour(Species, Scale, Cantus, Position, Bias, Curve, Target, Coun
     setup_call_cleanup(
         (nb_setval(musicomp_contour, contour(Curve,Bias,Total,Target,random)),
          nb_setval(musicomp_opening, Opening)),
-        contour_search(Species, Scale, Cantus, Position, Counterpoint),
+        (contour_search(Species, Scale, Cantus, Position, Counterpoint),
+         maybe_trace_sampled_contour(Species,Cantus,Counterpoint,Curve,Target,Bias,Opening)),
         (restore_contour(Previous), restore_opening(PriorOpening))).
 
 restore_contour(some(Old)) :- nb_setval(musicomp_contour, Old).
@@ -876,8 +1135,10 @@ opening_order([0,7,12]).
 % multiple solutions. The final ordered branch retains complete enumeration.
 sampled_species(Species, Scale, Cantus, Position, Counterpoint) :-
     distinct(Counterpoint,
-        ( between(1,40,_),
-          sampled_contour(Species,Scale,Cantus,Position,Counterpoint)
+        ( between(1,40,Attempt),
+          maybe_trace_prepare_attempt,
+          sampled_contour(Species,Scale,Cantus,Position,Counterpoint),
+          maybe_trace_attempt(Attempt)
         ; weighted_ordered_solutions(Species,Scale,Cantus,Position,Counterpoint)
         )).
 
@@ -911,6 +1172,18 @@ contour_trials(Attempts, Species, Scale, Cantus, Position, Result) :-
     ( contour_trial_result(Species,Base,Cantus,P) -> Result = P
     ; Next is Attempts-1, contour_trials(Next, Species, Scale, Cantus, Position, Result) ).
 
+% Restore the random stream after an unsuccessful preference trial so the
+% ordinary fourth-species search follows the same path as without this trial.
+contour_trial_result(fourth, Base, Cantus, P) :-
+    getrand(Random),
+    ( (call_with_inference_limit(
+          once((prefer_voice_extremes(Base,Cantus,fourth,P),
+                contour_target_extreme(fourth,P),
+                voice_preference_penalty(interior_unison,Cantus,fourth,P,0),
+                voice_preference_penalty(parallel_imperfects,Cantus,fourth,P,0))),
+          20000, Status), Status \== inference_limit_exceeded) -> true
+    ; setrand(Random), fail ),
+    maybe_trace_trial(fourth,zero_parallel_penalty), !.
 % Try a zero-penalty fifth-species result within a small budget, then retain
 % the original bounded search as fallback. Ordered enumeration is unchanged.
 contour_trial_result(fifth, Base, Cantus, P) :-
@@ -920,10 +1193,19 @@ contour_trial_result(fifth, Base, Cantus, P) :-
               voice_preference_total(Cantus,fifth,P,0))),
         20000, Status), Status \== inference_limit_exceeded, !.
 contour_trial_result(Species, Base, Cantus, P) :-
+    Species \== fifth,
+    call_with_inference_limit(
+        once((prefer_voice_extremes(Base,Cantus,Species,P),
+              contour_target_extreme(Species,P),
+              voice_preference_penalty(parallel_imperfects,Cantus,Species,P,0))),
+        20000, Status), Status \== inference_limit_exceeded,
+    maybe_trace_trial(Species,zero_parallel_penalty), !.
+contour_trial_result(Species, Base, Cantus, P) :-
     call_with_inference_limit(
         once((prefer_voice_extremes(Base,Cantus,Species,P),
               contour_target_extreme(Species,P))),
-        200000, Status), Status \== inference_limit_exceeded.
+        200000, Status), Status \== inference_limit_exceeded,
+    maybe_trace_trial(Species,target_only).
 
 contour_base(first, _, Scale, C, P, first_species_base(Scale,C,P)).
 contour_base(second, _, Scale, C, P, second_species_base(Scale,C,P)).
@@ -978,7 +1260,7 @@ weighted_ordered_solutions(Species, Scale, Cantus, Position, Counterpoint) :-
 weighted_opening_phase(Relation, Species, Scale, Cantus, Position, Counterpoint) :-
     setup_call_cleanup(
         create_opening_engines(Relation,Species,Scale,Cantus,Position,Engines),
-        draw_opening_engine(Engines,Counterpoint),
+        draw_opening_engine(Engines,Counterpoint,Relation),
         destroy_opening_engines(Engines)).
 
 create_opening_engines(Relation, Species, Scale, Cantus, Position, Engines) :-
@@ -1001,16 +1283,55 @@ destroy_opening_engines([]).
 destroy_opening_engines([opening(_,Engine)|Rest]) :-
     catch(engine_destroy(Engine),_,true), destroy_opening_engines(Rest).
 
-draw_opening_engine(Engines, Counterpoint) :-
+% Keep /2 for callers; the internal phase-aware form records an opening
+% stream only when tracing is explicitly enabled by a caller.
+draw_opening_engine(Engines,Counterpoint) :-
+    draw_opening_engine(Engines,Counterpoint,unspecified).
+draw_opening_engine(Engines, Counterpoint, Relation) :-
     Engines = [_|_],
     select_weighted_opening(Engines, Chosen),
-    Chosen = opening(_,Engine),
+    Chosen = opening(Distance,Engine),
     ( engine_next(Engine, Result) ->
-        ( Result == search_pause -> draw_opening_engine(Engines, Counterpoint)
-        ; ( Counterpoint = Result ; draw_opening_engine(Engines, Counterpoint) ) )
+        ( Result == search_pause -> draw_opening_engine(Engines, Counterpoint, Relation)
+        ; ( Counterpoint = Result, maybe_trace_ordered(Relation,Distance)
+          ; draw_opening_engine(Engines, Counterpoint, Relation) ) )
     ; select(Chosen,Engines,Remaining),
-      draw_opening_engine(Remaining,Counterpoint)
+      draw_opening_engine(Remaining,Counterpoint,Relation)
     ).
+
+% Optional provenance records events at the point where the generator returns
+% a candidate. No trace is produced in ordinary calls unless explicitly enabled.
+maybe_trace_prepare_attempt :-
+    ( nb_current(musicomp_trace_enabled,true) ->
+        ( nb_current(musicomp_trace_trial_stage,_) -> nb_delete(musicomp_trace_trial_stage) ; true ),
+        ( nb_current(musicomp_candidate_trace,_) -> nb_delete(musicomp_candidate_trace) ; true )
+    ; true ).
+maybe_trace_trial(Species,Stage) :-
+    ( Species==first, nb_current(musicomp_trace_enabled,true), nb_current(musicomp_sampling,true) ->
+        nb_setval(musicomp_trace_trial_stage,Stage)
+    ; true ).
+maybe_trace_sampled_contour(Species,Cantus,Counterpoint,Curve,Target,Bias,Opening) :-
+    ( Species==first, nb_current(musicomp_trace_enabled,true), nb_current(musicomp_sampling,true) ->
+        Cantus=[First|_], Counterpoint=[ActualFirst|_], interval(First,ActualFirst,Realized),
+        ( contour_target_extreme(Species,Counterpoint) -> Verified=true ; Verified=false ),
+        ( nb_current(musicomp_trace_trial_stage,Stage) -> true ; Stage=unavailable ),
+        counterpoint_extreme_relation(Cantus,first,Counterpoint,Relation),
+        Trace=provenance{source:sampled_contour,curve:Curve,target_measure:Target,
+                         bias:Bias,opening_drawn:Opening,opening_realized:Realized,
+                         target_verified:Verified,trial_stage:Stage,
+                         extreme_measure_relation:Relation},
+        nb_setval(musicomp_candidate_trace,Trace)
+    ; true ).
+maybe_trace_attempt(Attempt) :-
+    ( nb_current(musicomp_trace_enabled,true), nb_current(musicomp_candidate_trace,Before) ->
+        put_dict(sample_attempt,Before,Attempt,Trace), nb_setval(musicomp_candidate_trace,Trace)
+    ; true ).
+maybe_trace_ordered(Relation,Distance) :-
+    ( nb_current(musicomp_trace_enabled,true) ->
+        Trace=provenance{source:ordered_search,opening_stream:Distance,
+                         extreme_measure_phase:Relation,target_status:not_recorded},
+        nb_setval(musicomp_candidate_trace,Trace)
+    ; true ).
 
 select_weighted_opening(Engines, Chosen) :-
     findall(W,(member(opening(D,_),Engines), opening_weight(D,W)),Weights),

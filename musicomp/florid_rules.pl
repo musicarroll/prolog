@@ -20,5 +20,6 @@ grabner_tie_events([rest(_)|Events]) :- grabner_tie_events(Events).
 
 florid_duration_units(eighth, 1).
 florid_duration_units(quarter, 2).
+florid_duration_units(dotted_quarter, 3).
 florid_duration_units(half, 4).
 florid_duration_units(whole, 8).

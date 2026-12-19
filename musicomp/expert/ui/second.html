@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Musicomp · Second species</title><link rel="stylesheet" href="/style.css"><script src="/species_locks.js" defer></script><script src="/second.js" defer></script></head>
+<body><header class="top"><div><span class="brand">MUSICOMP</span><span class="divider"></span><span class="subbrand">SECOND SPECIES</span></div><span class="local">LOCAL WORKSPACE</span></header>
+<main class="layout"><aside class="panel inputs">
+<div class="section-tag">01 / MATERIAL</div><h1>Build a passage<span class="period">.</span></h1>
+<p class="intro">Two half notes against each cantus whole note, with a shared whole-note ending. <a href="/">First species</a> · <a href="/third">Third species</a> · <a href="/fourth">Fourth species</a> · <a href="/fifth">Fifth species</a>.</p>
+<p class="hint">This first second-species workspace supports analysis, generation, playback and export. Score import and voice-crossing exceptions are not yet available here.</p>
+<label for="cantus">Cantus <span>one note per measure</span></label><textarea id="cantus" rows="3">C4 B3 C4 D4 C4 E4 D4 C4</textarea>
+<div class="two-col"><div><label for="scale">Scale</label><select id="scale"><option value="major">Major</option><option value="minor">Natural minor</option><option value="harmonic_minor">Harmonic minor</option><option value="melodic_minor">Melodic minor</option></select></div><div><label for="position">Counterpoint</label><select id="position"><option value="above">Above</option><option value="below" selected>Below</option></select></div></div>
+<p class="hint">Changing the counterpoint position searches for a new line against the same cantus.</p>
+<label for="counterpoint">Counterpoint <span>two pitches per measure; one at the end</span></label><textarea id="counterpoint" rows="3">F3 E3 D3 B2 A2 C3 B2 B3 A3 F3 E3 F3 G3 B3 C4</textarea>
+<p class="hint">Enter pitches in order, for example C5 B4 A4 B4 C5. A cantus of N notes needs 2N−1 counterpoint notes.</p>
+<button class="button secondary full" id="analyze">Analyze passage <span>↗</span></button>
+<div class="section-line"></div><div class="section-tag">02 / GENERATE</div>
+<div class="two-col"><div><label for="limit">Alternatives</label><input id="limit" type="number" min="1" max="8" value="2"></div><div><label for="seed">Seed</label><input id="seed" type="number" min="0" max="1000000" value="42"></div></div>
+<div class="two-col"><div><label for="contrary">Contrary weight</label><input id="contrary" type="number" min="0" max="20" step="0.5" value="1"></div><div><label for="parallel">Parallel imperfect weight</label><input id="parallel" type="number" min="0" max="20" step="0.5" value="10"></div></div>
+<button class="button primary full" id="generate">Generate alternatives <span>→</span></button>
+<p class="hint">Keeps the cantus and generates counterpoint; any text in the counterpoint box is ignored. Change the seed to try a different sample.</p>
+<button class="button secondary full" id="complete">Complete open notes <span>→</span></button><p class="hint">Uncheck individual notes below to open them for completion. Locked notes retain their exact spelling. Completion uses a fixed search order; changing the seed has no effect.</p>
+
+<button class="button secondary full" id="generate-cantus">Find cantus alternatives <span>→</span></button>
+<p class="hint">Keeps the counterpoint, tonic and length; searches for a different cantus. Selected melody concerns subtract 3 points each, without prohibiting a line. Assessment is partial. The search samples up to five times the requested number before ranking, within its budget. Cantus search uses a fixed order; changing the seed does not change it. Scores exclude the extreme-measure preference.</p>
+</aside><section class="workspace"><div class="workspace-head"><div><div class="section-tag">THE WORKSPACE</div><h2>Second-species counterpoint</h2></div><div class="head-actions"><button class="button secondary" id="play" aria-pressed="false">▶ &nbsp; Play</button><button class="button ghost" id="export">↓ &nbsp; Export MusicXML</button></div></div>
+<div class="message" id="status" role="status" aria-live="polite">Ready to analyze or generate.</div>
+<div class="two-col"><div><label for="cantus-volume">Cantus volume <output id="cantus-volume-value">100%</output></label><input id="cantus-volume" type="range" min="0" max="200" value="100" step="5"></div><div><label for="counterpoint-volume">Counterpoint volume <output id="counterpoint-volume-value">110%</output></label><input id="counterpoint-volume" type="range" min="0" max="200" value="110" step="5"></div></div>
+<div class="paper"><div class="paper-head"><div><div class="section-tag">PASSAGE / PIANO</div><h3>Measure by measure</h3></div><span class="paper-note">Half notes · final whole note</span></div><div class="row"><button class="button ghost" id="keep-all">Keep all notes</button><button class="button ghost" id="open-all">Open all notes</button></div><div class="table-scroll"><table id="passage"><caption class="sr-only">Second-species passage by measure</caption><tbody></tbody></table></div><p class="paper-foot">Counterpoint pitches are shown in beat order. Play uses simple synthesized tones.</p></div>
+<div class="grid"><section class="card"><div class="section-tag">03 / ALTERNATIVES</div><h3>Compare solutions</h3><div id="alternatives" class="empty">Generated solutions will appear here.</div></section>
+<section class="card"><div class="section-tag">04 / EXPLANATIONS</div><h3>What the rules found</h3><p class="muted">The location-aware catalog is partial; a separate check uses the existing generator's full profile.</p><div id="findings" class="empty">Analyze a passage to see its findings.</div></section></div>
+</section></main><footer>Musicomp &nbsp; / &nbsp; A local counterpoint experiment</footer></body></html>
