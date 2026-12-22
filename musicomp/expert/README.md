@@ -10,8 +10,14 @@ search leaves the previous position and line in place. Generate alternatives
 ignores the counterpoint text. The search uses a budget of ten seconds and
 100 million inferences. It lists the lines it finds with fewer interior
 unison measures first. Tied notes count while they sound, and opening and
-closing unisons are exempt. If the search stops before finding enough lines
-without interior unisons, it can return lines with them and shows their counts.
+closing unisons are exempt. Among lines with the same unison count, it favors
+those that reuse more rhythmic figures from the first half of the phrase.
+An exact match uses the same durations, rests, and ties in a measure of at
+least three events. Among lines with equal rhythmic reuse, exact melodic
+transpositions break ties. They keep each interval's size and direction at
+a different starting pitch. The results mark where each kind of return
+occurs. The search ranks up to 12 lines or four times the requested number
+of alternatives, whichever is greater.
 
 Separate measures with `|` and add `:w`, `:h`, `:q`, or `:e` to each pitch
 for whole, half, quarter, or eighth notes. Use `rest:h` for a half rest; put
@@ -25,7 +31,9 @@ rule. The generator uses the limited florid profile in the main README.
 Each tie shares one checkbox at its attack. Completion keeps every duration,
 rest, and tie marker, along with the exact spelling of locked pitches.
 It searches in a fixed order and uses the same budget and preference against
-interior unisons as counterpoint generation.
+interior unisons as counterpoint generation. Every completion has the same
+rhythmic reuse because the rhythm is fixed. Completions can earn a higher
+rank through exact melodic transpositions.
 
 ## Fourth-species workspace
 

@@ -880,6 +880,24 @@ test(voice_preference_does_not_penalize_endpoint_unisons) :-
          [note([c,0,4],whole,none)]],
     voice_preference_penalty(interior_unison,C,fifth,P,0).
 
+test(fifth_reuses_early_rhythm_and_transposed_intervals,
+        [true(Rhythmic-Transposed == [6,7]-[7])]) :-
+    Measures = [[rest(half),note([c,0,5],half,none)],
+                [note([g,0,4],quarter,none),note([a,0,4],quarter,none),note([b,0,4],half,none)],
+                [note([c,0,5],quarter,none),note([d,0,5],quarter,none),note([e,0,5],half,none)],
+                [note([c,0,5],half,none),note([a,0,4],half,none)],
+                [note([b,0,4],half,none),note([g,0,4],half,none)],
+                [note([e,0,5],quarter,none),note([d,0,5],quarter,none),note([c,0,5],half,none)],
+                [note([f,0,5],quarter,none),note([g,0,5],quarter,none),note([a,0,5],half,none)],
+                [note([g,0,5],quarter,none),note([f,0,5],quarter,none),note([e,0,5],half,start)],
+                [note([e,0,5],half,stop),note([d,0,5],half,none)],
+                [note([c,0,5],whole,none)]],
+    fifth_motif_reuse_measures(Measures,Rhythmic,Transposed).
+
+test(fifth_melodic_transposition_requires_pitch_shift, [true(Transposed == [])]) :-
+    Bar = [note([e,0,3],quarter,none),note([d,0,3],quarter,none),note([c,0,3],half,none)],
+    fifth_motif_reuse_measures([Bar,Bar],[2],Transposed).
+
 test(rhythmic_unison_preference_uses_sounding_timeline) :-
     C = [[note([c,0,4],whole,none)],
          [note([d,0,4],half,none),note([e,0,4],half,none)],

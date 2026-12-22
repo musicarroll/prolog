@@ -341,12 +341,37 @@ class WorkspaceTests(unittest.TestCase):
                 candidates = result['result']['candidates']
                 self.assertEqual(len(candidates), 2)
                 self.assertNotEqual(candidates[0], candidates[1])
+                self.assertGreater(result['result']['candidates_examined'], len(candidates))
+                ranks = []
                 # The second upper result used to tie G4 into unison in bar 4.
                 for candidate in candidates:
                     self.assertEqual(candidate['interior_unisons'], 0)
+                    rhythms = [tuple((e.get('rest'), e.get('duration'), e.get('tie')) for e in bar)
+                               for bar in candidate['measures']]
+                    pitches = [[value(e['pitch']) for e in bar if 'pitch' in e]
+                               for bar in candidate['measures']]
+                    halfway = len(rhythms) // 2
+                    early = {rhythm for rhythm in rhythms[:halfway] if len(rhythm) >= 3}
+                    reused = [i for i, rhythm in enumerate(rhythms[halfway:], halfway + 1)
+                              if rhythm in early]
+                    transposed = []
+                    for i in reused:
+                        for j in range(halfway):
+                            if rhythms[i - 1] != rhythms[j]:
+                                continue
+                            shifts = {b - a for a, b in zip(pitches[j], pitches[i - 1])}
+                            if len(shifts) == 1 and 0 not in shifts:
+                                transposed.append(i)
+                                break
+                    self.assertEqual(candidate['rhythmic_reuse_measures'], reused)
+                    self.assertEqual(candidate['transposed_reuse_measures'], transposed)
+                    ranks.append((candidate['interior_unisons'], -len(reused), -len(transposed)))
                     for c, bar in zip(cantus[1:-1], candidate['measures'][1:-1]):
                         self.assertTrue(all(value(e['pitch']) != value(c)
                                             for e in bar if 'pitch' in e))
+                self.assertEqual(ranks, sorted(ranks))
+                if position == 'above':
+                    self.assertTrue(candidates[0]['rhythmic_reuse_measures'])
                 measures = candidates[0]['measures']
                 for c, bar in zip(cantus, measures):
                     for event in bar:
@@ -368,7 +393,8 @@ class WorkspaceTests(unittest.TestCase):
                                              if n.findtext('voice') == voice), 8)
                 moving = [n for n in root.findall('.//note') if n.findtext('voice') == moving_voice]
                 self.assertIn('quarter', [n.findtext('type') for n in moving])
-                self.assertIn('eighth', [n.findtext('type') for n in moving])
+                self.assertEqual([n.findtext('type') for n in moving],
+                                 [e.get('duration', e.get('rest')) for bar in measures for e in bar])
                 self.assertEqual(len(root.findall('.//tie[@type="start"]')),
                                  len(root.findall('.//tie[@type="stop"]')))
                 broken = [[dict(event) for event in bar] for bar in measures]

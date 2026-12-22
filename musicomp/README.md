@@ -361,6 +361,15 @@ sparingly. Another figure shortens a tied half note to a quarter and adds a
 consonant quarter attack. At least one quarter- or eighth-note figure is
 required.
 
+The randomized search favors lines that bring back a rhythmic figure from
+the first half of the phrase. A later measure counts when it matches the
+durations, rests, and ties of an early measure with at least three events.
+Pitches and melodic intervals can differ. Each later occurrence counts once.
+When two sampled lines reuse the rhythm equally often, the search can
+favor the one with more returns that preserve the exact melodic intervals
+at a different pitch.
+This is a search preference, so a line without a repeat is still eligible.
+
 An untied measure may also use four quarters with a consonant stepwise
 neighbor returning to the first pitch, followed by another consonant note.
 The final quarter of this figure is untied. Dissonant quarter-note neighbors

@@ -1,5 +1,6 @@
 :- use_module(library(random)).
 :- use_module(library(solution_sequences)).
+:- use_module(library(pairs)).
 
 % First-species, note-against-note counterpoint. Load through musicomp.pl.
 % first_species(+Scale, +Cantus, +Position, -Counterpoint)
@@ -512,6 +513,54 @@ fifth_pitch_in_range(Min, Max, Note) :-
 % Standard 24-fret guitar: sounding E2–E6, represented internally E3–E7.
 fifth_species_guitar(Scale, Cantus, Position, Measures) :-
     fifth_species_in_range(Scale,Cantus,Position,[e,0,3],[e,0,7],Measures).
+
+% Find later occurrences of decorated rhythms introduced in the first half.
+% Compare durations, rests and ties independently of the pitches.
+fifth_rhythmic_reuse_measures(Measures, Reused) :-
+    fifth_rhythmic_reuse_matches(Measures, Matches),
+    pairs_keys(Matches, Reused).
+
+fifth_rhythmic_reuse_matches(Measures, Matches) :-
+    length(Measures, Total),
+    Midpoint is Total // 2,
+    length(Early, Midpoint),
+    append(Early, Later, Measures),
+    findall(Rhythm-Bar, (member(Bar, Early), fifth_rhythmic_figure(Bar, Rhythm)), EarlyRhythms),
+    findall(Measure-reuse(Bar, Originals),
+        ( nth1(Index, Later, Bar),
+          fifth_rhythmic_figure(Bar, Rhythm),
+          findall(Original, member(Rhythm-Original, EarlyRhythms), Originals),
+          Originals = [_|_],
+          Measure is Midpoint + Index ), Matches).
+
+% A melodic return shifts every sounding pitch by the same nonzero interval.
+% The rhythm must match first, including the position of rests and ties.
+fifth_motif_reuse_measures(Measures, Rhythmic, Transposed) :-
+    fifth_rhythmic_reuse_matches(Measures, Matches),
+    pairs_keys(Matches, Rhythmic),
+    findall(Measure,
+        ( member(Measure-reuse(Bar, Originals), Matches),
+          once((member(Original, Originals), fifth_transposed_figure(Original, Bar))) ),
+        Transposed).
+
+fifth_transposed_figure(Original, Return) :-
+    fifth_measure_notes(Original, OriginalNotes),
+    fifth_measure_notes(Return, ReturnNotes),
+    measure_values(OriginalNotes, [First,Second|OriginalTail]),
+    measure_values(ReturnNotes, [Shifted,Next|ReturnTail]),
+    Offset is Shifted-First, Offset =\= 0,
+    maplist(fifth_pitch_shift(Offset), [Second|OriginalTail], [Next|ReturnTail]).
+
+fifth_pitch_shift(Offset, Original, Return) :- Return =:= Original+Offset.
+
+% A decorated bar has at least three events. Two half notes, a half-rest
+% opening, and the final whole note do not earn credit on their own.
+fifth_rhythmic_figure(Bar, Rhythm) :-
+    Bar = [_,_,_|_],
+    maplist(fifth_rhythm_event, Bar, Rhythm).
+
+fifth_rhythm_event(rest(Duration), rest(Duration)).
+fifth_rhythm_event(note(_,Duration,Tie), note(Duration,Tie)).
 
 fifth_species_base(Scale, Cantus, Position, Measures) :-
     fifth_species_with_skeleton(Scale, Cantus, Position, _, Measures).
@@ -1184,13 +1233,20 @@ contour_trial_result(fourth, Base, Cantus, P) :-
           20000, Status), Status \== inference_limit_exceeded) -> true
     ; setrand(Random), fail ),
     maybe_trace_trial(fourth,zero_parallel_penalty), !.
-% Try a zero-penalty fifth-species result within a small budget, then retain
-% the original bounded search as fallback. Ordered enumeration is unchanged.
+% Within the voice-preferred contour, give reused rhythms a bounded trial.
+% Restore the random stream before the ordinary preference trial on failure.
+contour_trial_result(fifth, Base, Cantus, P) :-
+    getrand(Random),
+    copy_term(P, Initial),
+    ( (call_with_inference_limit(
+           once((fifth_preferred_contour(Base,Cantus,Initial),
+                 fifth_rhythmic_reuse_measures(Initial,[_|_]))),
+           40000, Status), Status \== inference_limit_exceeded) ->
+        fifth_prefer_transposed(Base,Cantus,Initial,P)
+    ; setrand(Random), fail ), !.
 contour_trial_result(fifth, Base, Cantus, P) :-
     call_with_inference_limit(
-        once((prefer_voice_extremes(Base,Cantus,fifth,P),
-              contour_target_extreme(fifth,P),
-              voice_preference_total(Cantus,fifth,P,0))),
+        once(fifth_preferred_contour(Base,Cantus,P)),
         20000, Status), Status \== inference_limit_exceeded, !.
 contour_trial_result(Species, Base, Cantus, P) :-
     Species \== fifth,
@@ -1206,6 +1262,27 @@ contour_trial_result(Species, Base, Cantus, P) :-
               contour_target_extreme(Species,P))),
         200000, Status), Status \== inference_limit_exceeded,
     maybe_trace_trial(Species,target_only).
+
+fifth_preferred_contour(Base, Cantus, P) :-
+    prefer_voice_extremes(Base,Cantus,fifth,P),
+    contour_target_extreme(fifth,P),
+    voice_preference_total(Cantus,fifth,P,0).
+
+% Look for a better melodic match at the same rhythmic reuse and voice rank.
+fifth_prefer_transposed(Base, Cantus, Initial, Result) :-
+    fifth_motif_reuse_measures(Initial,Rhythmic,Transposed),
+    length(Transposed,Count),
+    getrand(Random),
+    ( length(Rhythmic,Total), Count < Total,
+      counterpoint_extreme_relation(Cantus,fifth,Initial,Relation),
+      copy_term(Result,Alternative),
+      call_with_inference_limit(
+          once((fifth_preferred_contour(Base,Cantus,Alternative),
+                counterpoint_extreme_relation(Cantus,fifth,Alternative,Relation),
+                fifth_motif_reuse_measures(Alternative,OtherRhythmic,OtherTransposed),
+                same_length(Rhythmic,OtherRhythmic), length(OtherTransposed,Improved), Improved > Count)),
+          20000, Status), Status \== inference_limit_exceeded -> Result = Alternative
+    ; setrand(Random), Result = Initial ).
 
 contour_base(first, _, Scale, C, P, first_species_base(Scale,C,P)).
 contour_base(second, _, Scale, C, P, second_species_base(Scale,C,P)).

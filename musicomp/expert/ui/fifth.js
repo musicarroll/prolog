@@ -162,7 +162,13 @@ async function generate(revision,complete=false) {
     target.className='alternative-list';
     result.candidates.forEach((candidate,i)=>{const button=document.createElement('button'); button.type='button'; button.className='alternative';
       const count=candidate.interior_unisons;
-      button.textContent=count?`Solution ${i+1} · ${count} interior unison${count===1?'':'s'}`:`Solution ${i+1}`;
+      const reused=candidate.rhythmic_reuse_measures;
+      const transposed=candidate.transposed_reuse_measures;
+      const details=[`Solution ${i+1}`];
+      if(count) details.push(`${count} interior unison${count===1?'':'s'}`);
+      if(reused.length) details.push(`Rhythm reused in ${reused.length===1?'m.':'mm.'} ${reused.join(', ')}`);
+      if(transposed.length) details.push(`Melody transposed in ${transposed.length===1?'m.':'mm.'} ${transposed.join(', ')}`);
+      button.textContent=details.join(' · ');
       button.addEventListener('click',()=>{
         stop(); state.revision++;
         if(!complete) state.rhythm=null;
@@ -178,8 +184,8 @@ async function generate(revision,complete=false) {
     });
     target.querySelector('button').click();
   }
-  const labels={candidate_limit:'Candidate limit reached',inference_limit:'Inference limit reached',time_limit:'Time limit reached',exhausted:'Search exhausted'};
-  status(`${labels[result.stop]||result.stop} · ${result.candidates_examined} solutions returned.`);
+  const labels={candidate_limit:'Candidate limit reached',sample_limit:'Sample ranked',inference_limit:'Inference limit reached',time_limit:'Time limit reached',exhausted:'Search exhausted'};
+  status(`${labels[result.stop]||result.stop} · ${result.candidates.length} of ${result.candidates_examined} solutions shown.`);
   return result;
 }
 

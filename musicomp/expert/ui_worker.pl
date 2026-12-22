@@ -27,7 +27,7 @@ ui_dispatch(Request,Response) :-
            domain_error(unsupported_fifth_species_option,Key)),
     set_random(seed(Seed)),
     ui_fifth_search(ui_fifth_collect(Scale,C,Position,Limit),Ranked,Stop),
-    maplist(ui_fifth_candidate,Ranked,Candidates), length(Candidates,Count),
+    maplist(ui_fifth_candidate,Ranked,Candidates), nb_getval(fifth_ui_examined,Count),
     Response=_{ok:true,result:_{stop:Stop,candidates_examined:Count,candidates:Candidates}}.
 ui_dispatch(Request,Response) :-
     get_dict(operation,Request,fifth_complete), !,
@@ -47,7 +47,7 @@ ui_dispatch(Request,Response) :-
     ui_fifth_templates(Measures,Locks,none,Template,Written),
     Templates=completion(CantusTemplate,Template,Written),
     ui_fifth_search(ui_fifth_complete_collect(Scale,Position,Templates,C-Measures,Limit),Ranked,Stop),
-    maplist(ui_fifth_completion_candidate,Ranked,Candidates), length(Candidates,Count),
+    maplist(ui_fifth_completion_candidate,Ranked,Candidates), nb_getval(fifth_ui_examined,Count),
     Response=_{ok:true,result:_{stop:Stop,candidates_examined:Count,candidates:Candidates}}.
 ui_dispatch(Request,Response) :-
     get_dict(operation,Request,fifth_export), !,
@@ -347,9 +347,10 @@ ui_dispatch(_,_) :- domain_error(ui_operation,unknown).
 
 ui_fifth_search(Collect,Ranked,Stop) :-
     nb_setval(fifth_ui_pool,[]),
+    nb_setval(fifth_ui_examined,0),
     catch(catch(call_with_time_limit(10,call_with_inference_limit(
         Collect,100000000,Status)),time_limit_exceeded,Stop0=time_limit),
-        fifth_ui_limit,Stop0=candidate_limit),
+        fifth_ui_limit(Stop0),true),
     (nonvar(Stop0) -> Stop=Stop0 ; Status==inference_limit_exceeded -> Stop=inference_limit ; Stop=exhausted),
     nb_getval(fifth_ui_pool,Ranked).
 
@@ -398,43 +399,52 @@ ui_fifth_skeleton_bar([note(First,_,Tie)|Rest],[Strong,Weak]) :-
     (Tie==stop -> Strong=tie(First) ; Strong=First).
 
 ui_fifth_complete_collect(Scale,Position,Templates,Original,Limit) :-
-    (copy_term(Templates,completion(C,P,Written)),
-     (ground(C) -> true ; expert_complete_cantus(Scale,C)),
-     ui_fifth_skeleton_template(P,Skeleton),
-     fifth_species_with_skeleton(Scale,C,Position,Skeleton,P),
-     counterpoint_extreme_relation(C,fifth,P,_),
-     C-Written \== Original,
-     nb_getval(fifth_ui_pool,Pool),
-     \+ memberchk(_-(C-Written),Pool),
-     voice_preference_penalty(interior_unison,C,fifth,P,Penalty),
-     ui_fifth_keep_candidate(Pool,Penalty-(C-Written),Limit),
-     fail
+    (call_nth(distinct(C-Written,
+         (copy_term(Templates,completion(C,P,Written)),
+          (ground(C) -> true ; expert_complete_cantus(Scale,C)),
+          ui_fifth_skeleton_template(P,Skeleton),
+          fifth_species_with_skeleton(Scale,C,Position,Skeleton,P),
+          counterpoint_extreme_relation(C,fifth,P,_),
+          C-Written \== Original)),Examined),
+     ui_fifth_rank(C,P,Rank),
+     ui_fifth_consider(Rank-(C-Written),Limit,Examined,Kept),
+     % Completion keeps the rhythm, so every rhythmic return is the upper
+     % bound on how many transposed returns any of its candidates can have.
+     (length(Kept,Limit), last(Kept,rank(0,Count,Count)-_) -> throw(fifth_ui_limit(candidate_limit)) ; fail)
     ; true).
 
-ui_fifth_completion_candidate(Penalty-(Cantus-Measures),Candidate) :-
-    ui_fifth_candidate(Penalty-Measures,Base),
+ui_fifth_completion_candidate(Rank-(Cantus-Measures),Candidate) :-
+    ui_fifth_candidate(Rank-Measures,Base),
     put_dict(cantus,Base,Cantus,Candidate).
 
 ui_fifth_collect(Scale,C,Position,Limit) :-
-    ((between(1,40,_),sampled_contour(fifth,Scale,C,Position,P)
-      ; weighted_ordered_solutions(fifth,Scale,C,Position,P)),
-     nb_getval(fifth_ui_pool,Pool),
-     \+ memberchk(_-P,Pool),
-     voice_preference_penalty(interior_unison,C,fifth,P,Penalty),
-     ui_fifth_keep_candidate(Pool,Penalty-P,Limit),
+    (call_nth(fifth_species(Scale,C,Position,P),Examined),
+     ui_fifth_rank(C,P,Rank),
+     ui_fifth_consider(Rank-P,Limit,Examined,_),
      fail
     ; true).
 
-% Keep the best lines found so far. Stop early only when all requested lines
-% avoid interior unisons, and retain fallback lines if the search budget runs out.
-ui_fifth_keep_candidate(Pool,Candidate,Limit) :-
+% Rank unisons first, then rhythmic reuse, then exact melodic transposition.
+ui_fifth_rank(Cantus,Measures,rank(Unisons,RhythmRank,TransposedRank)) :-
+    voice_preference_penalty(interior_unison,Cantus,fifth,Measures,Unisons),
+    fifth_motif_reuse_measures(Measures,Rhythmic,Transposed),
+    length(Rhythmic,RhythmicCount), RhythmRank is -RhythmicCount,
+    length(Transposed,TransposedCount), TransposedRank is -TransposedCount.
+
+ui_fifth_consider(Candidate,Limit,Examined,Kept) :-
+    nb_getval(fifth_ui_pool,Pool),
     append(Pool,[Candidate],WithCandidate), keysort(WithCandidate,Ranked),
     length(Ranked,Found), Count is min(Limit,Found),
     length(Kept,Count), append(Kept,_,Ranked),
     nb_setval(fifth_ui_pool,Kept),
-    (Count =:= Limit, last(Kept,0-_) -> throw(fifth_ui_limit) ; true).
+    nb_setval(fifth_ui_examined,Examined),
+    SampleLimit is max(12,4*Limit),
+    (Examined =:= SampleLimit -> throw(fifth_ui_limit(sample_limit)) ; true).
 
-ui_fifth_candidate(Penalty-Measures,_{measures:JSON,interior_unisons:Penalty}) :-
+ui_fifth_candidate(rank(Unisons,_,_)-Measures,
+        _{measures:JSON,interior_unisons:Unisons,rhythmic_reuse_measures:Rhythmic,
+          transposed_reuse_measures:Transposed}) :-
+    fifth_motif_reuse_measures(Measures,Rhythmic,Transposed),
     maplist(ui_fifth_write_measure,Measures,JSON).
 ui_fifth_write_measure(Measure,JSON) :- maplist(ui_fifth_write_event,Measure,JSON).
 ui_fifth_write_event(rest(Duration),_{rest:Duration}).
